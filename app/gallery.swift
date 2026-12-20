@@ -5,6 +5,12 @@
 //     向下箭头 = 下载：只把这一张的原图存进壁纸库（~/Pictures/雪花壁纸库）；存过的变成绿色勾
 //     显示器   = 设为壁纸：先存进壁纸库（存过就不再存）→ 设成桌面壁纸并固定住（不再自动换）
 //   现在桌面上的那张，格子外面一圈蓝色边框
+//   右键一格：
+//     在访达中显示 → 打开访达并选中这一天的图片文件（壁纸库里有就选壁纸库里的；没有就选 ~/Library/Application Support/Snow/ 里每天自动下载的那张）；
+//                   电脑上还没有这张 → 这一项是灰的
+//     删除这一天的壁纸 → 电脑上这一天的图片文件（壁纸库里的、每天自动下载的）都移到废纸篓；
+//                   Bing 页格子留着（绿勾消失，以后还能再下）；Unsplash 页这一格连同记录一起去掉；
+//                   删掉的正好是固定着的那张 → 取消固定，桌面换回当天该轮到的那张
 import AppKit
 
 final class GalleryWindow: NSWindowController {
@@ -15,6 +21,9 @@ final class GalleryWindow: NSWindowController {
         let libraryFile: URL
         let loadThumb: (@escaping (NSImage?) -> Void) -> Void
         let fetch: (@escaping (Bool) -> Void) -> Void
+        let localFiles: [URL]          // 电脑上可能有这一天图片的地方，先看壁纸库，再看每天自动下载的
+        let onDelete: () -> Void       // 删除后还要做的事（Unsplash：从记录里去掉这一条）
+        var existing: [URL] { localFiles.filter { FileManager.default.fileExists(atPath: $0.path) } }
     }
 
     let wall: Wallpaper
@@ -88,7 +97,9 @@ final class GalleryWindow: NSWindowController {
         let file = wall.library.appendingPathComponent(wall.safe("Bing \(i.date) \(i.title)") + ".jpg")
         return Tile(text: "\(i.date)  \(i.title)", tip: i.credit, libraryFile: file,
             loadThumb: { [weak self] cb in self?.bingThumb(i, cb) },
-            fetch: { [weak self] cb in self?.wall.download(i.base, to: file, done: cb) })
+            fetch: { [weak self] cb in self?.wall.download(i.base, to: file, done: cb) },
+            localFiles: [file, wall.dir.appendingPathComponent("bing-\(i.date).jpg")],
+            onDelete: {})
     }
 
     func unsplashTile(_ s: Wallpaper.UnsplashShot) -> Tile {
@@ -99,7 +110,9 @@ final class GalleryWindow: NSWindowController {
             fetch: { cb in
                 if !FileManager.default.fileExists(atPath: file.path) { try? FileManager.default.copyItem(atPath: s.file, toPath: file.path) }
                 cb(FileManager.default.fileExists(atPath: file.path))
-            })
+            },
+            localFiles: [file, URL(fileURLWithPath: s.file)],
+            onDelete: { [weak self] in self?.wall.removeHistory(s.id) })
     }
 
     // 格子上面显示一行灰字（text 为 nil → 不显示），再按 tiles 重排所有格子
@@ -155,7 +168,42 @@ final class GalleryWindow: NSWindowController {
         let set = iconButton("desktopcomputer", "设为壁纸并固定", n, #selector(setWallpaper(_:)))
         set.frame = NSRect(x: frame.width - 28, y: GalleryWindow.imgH + 8, width: 26, height: 26)
         v.addSubview(set)
+        let menu = contextMenu(n)
+        v.menu = menu; img.menu = menu; label.menu = menu
         return v
+    }
+
+    // 右键菜单：在访达中显示、删除这一天的壁纸（电脑上还没有这张时两项都是灰的）
+    func contextMenu(_ n: Int) -> NSMenu {
+        let m = NSMenu()
+        let has = !tiles[n].existing.isEmpty
+        for (title, sel) in [("在访达中显示", #selector(reveal(_:))), ("删除这一天的壁纸", #selector(deleteDay(_:)))] {
+            let it = NSMenuItem(title: title, action: has ? sel : nil, keyEquivalent: "")
+            it.target = self
+            it.tag = n
+            m.addItem(it)
+        }
+        return m
+    }
+
+    @objc func reveal(_ sender: NSMenuItem) {
+        guard sender.tag < tiles.count, let f = tiles[sender.tag].existing.first else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([f])
+    }
+
+    @objc func deleteDay(_ sender: NSMenuItem) { deleteDay(index: sender.tag) }
+
+    // 把第 index 格这一天在电脑上的图片文件都移到废纸篓
+    func deleteDay(index: Int) {
+        guard index < tiles.count else { return }
+        let t = tiles[index]
+        for f in t.existing {
+            if wall.pinned == f.path { wall.unpin() }
+            do { try FileManager.default.trashItem(at: f, resultingItemURL: nil); print("已移到废纸篓：\(f.path)") }
+            catch { print("移到废纸篓失败：\(f.path)：\(error.localizedDescription)") }
+        }
+        t.onDelete()
+        if page == 1 { load() } else { message(nil) }
     }
 
     func iconButton(_ symbol: String, _ tip: String, _ tag: Int, _ action: Selector) -> NSButton {

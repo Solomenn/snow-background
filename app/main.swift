@@ -201,6 +201,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if gallery == nil { gallery = GalleryWindow(wall: wall) }
             if env["SNOW_GALLERY_PAGE"] == "1" { gallery?.select(page: 1) }
             openGallery()
+            // SNOW_TEST=gallerydel → 列表取到后：存第 2 张进壁纸库 → 删除第 2 张这一天 → 弹出第 3 张的右键菜单（截图用）
+            if env["SNOW_TEST"] == "gallerydel" {
+                gallery?.load { [weak self] in
+                    self?.gallery?.download(index: 1, thenSet: false) {
+                        self?.gallery?.deleteDay(index: 1)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            guard let g = self?.gallery, let tile = g.grid.subviews.dropFirst(2).first, let m = tile.menu else { return }
+                            m.popUp(positioning: nil, at: NSPoint(x: 100, y: 60), in: tile)
+                        }
+                    }
+                }
+            }
             if env["SNOW_TEST"] == "gallery" {
                 gallery?.load { [weak self] in
                     self?.gallery?.download(index: 1, thenSet: false) { self?.gallery?.download(index: 2, thenSet: true) }

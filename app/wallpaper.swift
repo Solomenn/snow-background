@@ -127,6 +127,8 @@ final class Wallpaper {
 
     // 启动时、每 10 分钟、电脑醒来时调用：算出今天该用哪张，和上次设的不一样才去设
     func update(force: Bool = false) {
+        // 固定的那张文件已经不在了（被删了）→ 取消固定，照常轮换
+        if !pinned.isEmpty && !FileManager.default.fileExists(atPath: pinned) { d.removeObject(forKey: "wallPinned") }
         // 固定着 → 只保证桌面上是固定的那张
         if !pinned.isEmpty {
             if force || current != pinned { apply(URL(fileURLWithPath: pinned)) }
@@ -286,6 +288,10 @@ final class Wallpaper {
     func unsplashHistory() -> [UnsplashShot] {
         guard let data = try? Data(contentsOf: historyURL), let list = try? JSONDecoder().decode([UnsplashShot].self, from: data) else { return [] }
         return list.filter { FileManager.default.fileExists(atPath: $0.file) }
+    }
+    func removeHistory(_ id: String) {
+        let list = unsplashHistory().filter { $0.id != id }
+        if let data = try? JSONEncoder().encode(list) { try? data.write(to: historyURL) }
     }
     func addHistory(_ s: UnsplashShot) {
         var list = unsplashHistory().filter { $0.id != s.id }

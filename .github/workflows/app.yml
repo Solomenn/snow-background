@@ -92,6 +92,13 @@ jobs:
           ls -la "$HOME/Pictures/雪花壁纸库" > shots/gallery-files.txt 2>&1
           for f in "$HOME/Pictures/雪花壁纸库"/*; do sips -g pixelWidth -g pixelHeight "$f" | tr '\n' ' '; echo; done >> shots/gallery-files.txt
           kill $PID || true; echo "(end)" >> shots/gallery-log.txt; sleep 2
+          # 3a. 右键：存第 2 张 → 删除这一天（看是不是进了废纸篓、壁纸库里还有没有）→ 弹出第 3 张的右键菜单截图
+          SNOW_OPEN_GALLERY=1 SNOW_TEST=gallerydel $APP > shots/gdel-log.txt 2>&1 &
+          PID=$!
+          sleep 30; screencapture -x shots/gdel.png
+          ls -la "$HOME/Pictures/雪花壁纸库" > shots/gdel-files.txt 2>&1
+          echo "--- 废纸篓" >> shots/gdel-files.txt; ls -la "$HOME/.Trash" >> shots/gdel-files.txt 2>&1
+          kill $PID || true; echo "(end)" >> shots/gdel-log.txt; sleep 2
           # 3b. Unsplash 页：测试机没有 Access Key，取不到真的 Unsplash 图，
           #     所以用测试机上已有的 3 张图写一份"取到过的 Unsplash 图"记录，只测这一页的显示、存进壁纸库、设为壁纸
           LIB="$HOME/Pictures/雪花壁纸库"; SUP="$HOME/Library/Application Support/Snow"
