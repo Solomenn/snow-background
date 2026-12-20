@@ -1,41 +1,56 @@
-// "Bing 每日壁纸"窗口：像相册一样，每天一格，排 3 列
-//   每格：缩略图（Bing 给的 400×240 小图）、日期 + 标题、两个图标按钮
-//     向下箭头 = 下载：只把这一张的 4K 原图存进壁纸库（~/Pictures/雪花壁纸库）；存过的变成绿色勾
-//     显示器   = 设为壁纸：下载（存过就不再下）→ 设成桌面壁纸并固定住（不再自动换）
-//   现在桌面上的那张，格子外面一圈高亮边框
-// 列表从 Bing 取：今天起 8 张 + 往前第 7 天起 8 张，去掉重复的日期，大约 15 天（Bing 公开的接口最多给这么多）
+// "每日壁纸"窗口：顶上切换 Bing / Unsplash 两页，下面像相册一样每张一格，排 3 列（新的在最前面）
+//   Bing 页：Bing 公开的最近十几天，每天一张（今天起 8 张 + 往前第 7 天起 8 张，去掉重复的日期）；缩略图用 Bing 给的 400×240 小图
+//   Unsplash 页：这个 App 按关键词从 Unsplash 取到过的每一张（每天自动取的、点"换一张"取的都算，记录见 wallpaper.swift 的 unsplashHistory）
+//   每格：缩略图、两行字（Bing：日期 + 标题；Unsplash：日期 + 摄影师 · 关键词）、两个图标按钮
+//     向下箭头 = 下载：只把这一张的原图存进壁纸库（~/Pictures/雪花壁纸库）；存过的变成绿色勾
+//     显示器   = 设为壁纸：先存进壁纸库（存过就不再存）→ 设成桌面壁纸并固定住（不再自动换）
+//   现在桌面上的那张，格子外面一圈蓝色边框
 import AppKit
 
 final class GalleryWindow: NSWindowController {
+    // 一格要用的东西：两行字、鼠标停留时的说明、存进壁纸库的路径、怎么取缩略图、怎么把原图放进壁纸库
+    struct Tile {
+        let text: String
+        let tip: String
+        let libraryFile: URL
+        let loadThumb: (@escaping (NSImage?) -> Void) -> Void
+        let fetch: (@escaping (Bool) -> Void) -> Void
+    }
+
     let wall: Wallpaper
-    var items: [Wallpaper.BingImage] = []
+    var page = 0            // 0 = Bing，1 = Unsplash；默认 Bing
+    var tiles: [Tile] = []
     let grid = FlippedView()
-    let status = NSTextField(labelWithString: "正在从 Bing 取列表…")
-    static let cols = 3, tileW: CGFloat = 260, imgH: CGFloat = 146, tileH: CGFloat = 146 + 56, gap: CGFloat = 16
+    let tabs = NSSegmentedControl(labels: ["Bing", "Unsplash"], trackingMode: .selectOne, target: nil, action: nil)
+    static let cols = 3, tileW: CGFloat = 260, imgH: CGFloat = 146, tileH: CGFloat = 146 + 56, gap: CGFloat = 16, top: CGFloat = 44
 
     init(wall: Wallpaper) {
         self.wall = wall
         let width = CGFloat(GalleryWindow.cols) * GalleryWindow.tileW + CGFloat(GalleryWindow.cols + 1) * GalleryWindow.gap
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 640), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        w.title = "Bing 每日壁纸"
-        w.minSize = NSSize(width: width, height: 300)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 680), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        w.title = "每日壁纸"
+        w.minSize = NSSize(width: width, height: 320)
         w.maxSize = NSSize(width: width, height: 4000)
         w.isReleasedWhenClosed = false
         super.init(window: w)
-        let scroll = NSScrollView(frame: w.contentView!.bounds)
+        let content = w.contentView!
+        tabs.target = self
+        tabs.action = #selector(switchPage)
+        tabs.selectedSegment = 0
+        tabs.sizeToFit()
+        tabs.frame.origin = NSPoint(x: (width - tabs.frame.width) / 2, y: content.bounds.height - GalleryWindow.top + 10)
+        tabs.autoresizingMask = [.minYMargin, .minXMargin, .maxXMargin]
+        content.addSubview(tabs)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: content.bounds.height - GalleryWindow.top))
         scroll.autoresizingMask = [.width, .height]
         scroll.hasVerticalScroller = true
         scroll.documentView = grid
-        w.contentView!.addSubview(scroll)
-        status.frame = NSRect(x: GalleryWindow.gap, y: GalleryWindow.gap, width: width - 2 * GalleryWindow.gap, height: 20)
-        status.textColor = .secondaryLabelColor
-        grid.frame = NSRect(x: 0, y: 0, width: width, height: 60)
-        grid.addSubview(status)
+        content.addSubview(scroll)
         w.center()
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    // 打开窗口；每次打开都重新问一次 Bing（第二天打开就有新的一天）
+    // 打开窗口；每次打开都重新取一次列表（第二天打开就有新的一天）
     func show() {
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
@@ -43,64 +58,97 @@ final class GalleryWindow: NSWindowController {
         load()
     }
 
+    @objc func switchPage() { page = tabs.selectedSegment; load() }
+    func select(page p: Int) { tabs.selectedSegment = p; page = p }
+
+    // 取当前这一页的格子，取到后重排
     func load(done: (() -> Void)? = nil) {
+        if page == 1 {
+            tiles = wall.unsplashHistory().map(unsplashTile)
+            message(tiles.isEmpty ? (wall.unsplashKey.isEmpty
+                ? "还没有 Unsplash 的图：在雪花菜单 → 壁纸里选\"每天一张 Unsplash 图片\"，填上 Access Key"
+                : "还没有取到过 Unsplash 的图：来源选\"每天一张 Unsplash 图片\"后，每天会自动取一张") : nil)
+            done?()
+            return
+        }
+        message("正在从 Bing 取列表…")
         wall.bingList(idx: 0, n: 8) { [weak self] a in
             self?.wall.bingList(idx: 7, n: 8) { b in
-                guard let self = self else { return }
+                guard let self = self, self.page == 0 else { return }
                 var seen = Set<String>(), all: [Wallpaper.BingImage] = []
                 for i in a + b where !seen.contains(i.date) { seen.insert(i.date); all.append(i) }
-                self.items = all
-                if all.isEmpty { self.status.stringValue = "连不上 Bing，过一会儿再打开试试" } else { self.layoutTiles() }
+                self.tiles = all.map(self.bingTile)
+                self.message(all.isEmpty ? "连不上 Bing，过一会儿再打开试试" : nil)
                 done?()
             }
         }
     }
 
-    // 4K 原图存进壁纸库时的路径，例：~/Pictures/雪花壁纸库/Bing 2026-12-19 哈姆诺伊上空的北极光，挪威.jpg
-    func libraryFile(_ i: Wallpaper.BingImage) -> URL {
-        wall.library.appendingPathComponent(wall.safe("Bing \(i.date) \(i.title)") + ".jpg")
+    func bingTile(_ i: Wallpaper.BingImage) -> Tile {
+        let file = wall.library.appendingPathComponent(wall.safe("Bing \(i.date) \(i.title)") + ".jpg")
+        return Tile(text: "\(i.date)  \(i.title)", tip: i.credit, libraryFile: file,
+            loadThumb: { [weak self] cb in self?.bingThumb(i, cb) },
+            fetch: { [weak self] cb in self?.wall.download(i.base, to: file, done: cb) })
     }
 
-    // 按 items 重新排所有格子（新的一天在最前面）
-    func layoutTiles() {
+    func unsplashTile(_ s: Wallpaper.UnsplashShot) -> Tile {
+        let file = wall.library.appendingPathComponent(wall.safe("Unsplash \(s.date) \(s.name) \(s.id)") + ".jpg")
+        let who = s.name.isEmpty ? "Unsplash" : s.name
+        return Tile(text: "\(s.date)  \(who) · \(s.query.isEmpty ? "随便" : s.query)", tip: "摄影师：\(who) / Unsplash", libraryFile: file,
+            loadThumb: { [weak self] cb in cb(self?.wall.bigThumb(s.file)) },
+            fetch: { cb in
+                if !FileManager.default.fileExists(atPath: file.path) { try? FileManager.default.copyItem(atPath: s.file, toPath: file.path) }
+                cb(FileManager.default.fileExists(atPath: file.path))
+            })
+    }
+
+    // 格子上面显示一行灰字（text 为 nil → 不显示），再按 tiles 重排所有格子
+    func message(_ text: String?) {
         grid.subviews.forEach { $0.removeFromSuperview() }
         let g = GalleryWindow.gap, cols = GalleryWindow.cols
-        let rows = (items.count + cols - 1) / cols
         let width = CGFloat(cols) * GalleryWindow.tileW + CGFloat(cols + 1) * g
-        grid.frame = NSRect(x: 0, y: 0, width: width, height: CGFloat(rows) * (GalleryWindow.tileH + g) + g)
-        for (n, item) in items.enumerated() {
+        var y = g
+        if let text = text {
+            let l = NSTextField(wrappingLabelWithString: text)
+            l.textColor = .secondaryLabelColor
+            l.frame = NSRect(x: g, y: y, width: width - 2 * g, height: 36)
+            grid.addSubview(l)
+            y += 44
+        }
+        let rows = (tiles.count + cols - 1) / cols
+        grid.frame = NSRect(x: 0, y: 0, width: width, height: y + CGFloat(rows) * (GalleryWindow.tileH + g))
+        for (n, t) in tiles.enumerated() {
             let x = g + CGFloat(n % cols) * (GalleryWindow.tileW + g)
-            let y = g + CGFloat(n / cols) * (GalleryWindow.tileH + g)
-            grid.addSubview(tile(item, n, NSRect(x: x, y: y, width: GalleryWindow.tileW, height: GalleryWindow.tileH)))
+            let ty = y + CGFloat(n / cols) * (GalleryWindow.tileH + g)
+            grid.addSubview(tileView(t, n, NSRect(x: x, y: ty, width: GalleryWindow.tileW, height: GalleryWindow.tileH)))
         }
     }
 
-    // 一格：缩略图、日期 + 标题、下载按钮、设为壁纸按钮
-    func tile(_ item: Wallpaper.BingImage, _ n: Int, _ frame: NSRect) -> NSView {
+    // 一格：缩略图、两行字、下载按钮、设为壁纸按钮
+    func tileView(_ t: Tile, _ n: Int, _ frame: NSRect) -> NSView {
         let v = FlippedView(frame: frame)
-        let file = libraryFile(item)
-        let have = FileManager.default.fileExists(atPath: file.path)
+        let have = FileManager.default.fileExists(atPath: t.libraryFile.path)
         let img = NSImageView(frame: NSRect(x: 0, y: 0, width: frame.width, height: GalleryWindow.imgH))
         img.imageScaling = .scaleProportionallyUpOrDown
         img.wantsLayer = true
         img.layer?.cornerRadius = 8
         img.layer?.masksToBounds = true
         img.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
-        if wall.current == file.path {
+        if wall.current == t.libraryFile.path {
             img.layer?.borderWidth = 3
             img.layer?.borderColor = NSColor.controlAccentColor.cgColor
         }
         v.addSubview(img)
-        loadThumb(item) { img.image = $0 }
-        let label = NSTextField(wrappingLabelWithString: "\(item.date)  \(item.title)")
+        t.loadThumb { img.image = $0 }
+        let label = NSTextField(wrappingLabelWithString: t.text)
         label.frame = NSRect(x: 0, y: GalleryWindow.imgH + 6, width: frame.width - 64, height: 44)
         label.font = .systemFont(ofSize: 12)
         label.maximumNumberOfLines = 2
         label.lineBreakMode = .byWordWrapping
         label.cell?.truncatesLastVisibleLine = true   // 两行放不下时，第二行末尾用"…"收尾
-        label.toolTip = item.credit
+        label.toolTip = t.tip
         v.addSubview(label)
-        let dl = iconButton(have ? "checkmark.circle.fill" : "arrow.down.circle", have ? "已在壁纸库里" : "下载 4K 原图到壁纸库", n, #selector(download(_:)))
+        let dl = iconButton(have ? "checkmark.circle.fill" : "arrow.down.circle", have ? "已在壁纸库里" : "原图存进壁纸库", n, #selector(download(_:)))
         dl.frame = NSRect(x: frame.width - 58, y: GalleryWindow.imgH + 8, width: 26, height: 26)
         if have { dl.contentTintColor = .systemGreen }
         v.addSubview(dl)
@@ -119,8 +167,8 @@ final class GalleryWindow: NSWindowController {
         return b
     }
 
-    // 缩略图：存在 ~/Library/Application Support/Snow/thumbs/日期.jpg，有了就不再下
-    func loadThumb(_ item: Wallpaper.BingImage, _ done: @escaping (NSImage?) -> Void) {
+    // Bing 缩略图：存在 ~/Library/Application Support/Snow/thumbs/日期.jpg，有了就不再下
+    func bingThumb(_ item: Wallpaper.BingImage, _ done: @escaping (NSImage?) -> Void) {
         let dir = wall.dir.appendingPathComponent("thumbs", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let f = dir.appendingPathComponent("\(item.date).jpg")
@@ -134,17 +182,17 @@ final class GalleryWindow: NSWindowController {
     @objc func download(_ sender: NSButton) { download(index: sender.tag, thenSet: false) }
     @objc func setWallpaper(_ sender: NSButton) { download(index: sender.tag, thenSet: true) }
 
-    // 下载第 index 张的 4K 原图到壁纸库；thenSet 为 true → 下完设成壁纸并固定；然后重排格子（打勾、高亮跟着变）
+    // 把第 index 格的原图放进壁纸库；thenSet 为 true → 放好后设成壁纸并固定；然后重排格子（打勾、边框跟着变）
     func download(index: Int, thenSet: Bool, done: (() -> Void)? = nil) {
-        guard index < items.count else { return }
-        let item = items[index], file = libraryFile(item)
-        window?.subtitle = "正在下载 \(item.date) 的 4K 原图…"
-        wall.download(item.base, to: file) { [weak self] ok in
+        guard index < tiles.count else { return }
+        let t = tiles[index]
+        window?.subtitle = "正在存原图…"
+        t.fetch { [weak self] ok in
             guard let self = self else { return }
-            if ok && thenSet { self.wall.pin(file.path) }
-            print(ok ? "已下载到壁纸库：\(file.path)" : "下载失败：\(item.date)")
-            self.window?.subtitle = ok ? "" : "\(item.date) 下载失败，过一会儿再试"
-            self.layoutTiles()
+            if ok && thenSet { self.wall.pin(t.libraryFile.path) }
+            print(ok ? "已存进壁纸库：\(t.libraryFile.path)" : "存原图失败：\(t.text)")
+            self.window?.subtitle = ok ? "" : "存原图失败，过一会儿再试"
+            self.message(nil)
             done?()
         }
     }

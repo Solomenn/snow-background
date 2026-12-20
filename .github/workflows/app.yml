@@ -92,6 +92,25 @@ jobs:
           ls -la "$HOME/Pictures/雪花壁纸库" > shots/gallery-files.txt 2>&1
           for f in "$HOME/Pictures/雪花壁纸库"/*; do sips -g pixelWidth -g pixelHeight "$f" | tr '\n' ' '; echo; done >> shots/gallery-files.txt
           kill $PID || true; echo "(end)" >> shots/gallery-log.txt; sleep 2
+          # 3b. Unsplash 页：测试机没有 Access Key，取不到真的 Unsplash 图，
+          #     所以用测试机上已有的 3 张图写一份"取到过的 Unsplash 图"记录，只测这一页的显示、存进壁纸库、设为壁纸
+          LIB="$HOME/Pictures/雪花壁纸库"; SUP="$HOME/Library/Application Support/Snow"
+          cp "$HOME/壁纸测试/a-red.png" "$SUP/unsplash-test1.jpg" 2>/dev/null || cp "$(ls "$LIB"/*.jpg | head -1)" "$SUP/unsplash-test1.jpg"
+          cp "$(ls "$LIB"/*.jpg | head -1)" "$SUP/unsplash-test2.jpg"
+          cp "$(ls "$LIB"/*.jpg | tail -1)" "$SUP/unsplash-test3.jpg"
+          python3 -c "
+          import json,os
+          s=os.path.expanduser('~/Library/Application Support/Snow')
+          rows=[dict(date='2026-12-20',id='test3',file=s+'/unsplash-test3.jpg',name='测试摄影师 C',link='https://unsplash.com',query='snow mountain'),
+                dict(date='2026-12-19',id='test2',file=s+'/unsplash-test2.jpg',name='测试摄影师 B',link='https://unsplash.com',query='forest'),
+                dict(date='2026-12-18',id='test1',file=s+'/unsplash-test1.jpg',name='测试摄影师 A',link='https://unsplash.com',query='landscape')]
+          json.dump(rows,open(s+'/unsplash-history.json','w'),ensure_ascii=False)
+          "
+          SNOW_OPEN_GALLERY=1 SNOW_GALLERY_PAGE=1 SNOW_TEST=gallery $APP > shots/ugallery-log.txt 2>&1 &
+          PID=$!
+          sleep 10; screencapture -x shots/ugallery.png
+          ls -la "$LIB" > shots/ugallery-files.txt 2>&1
+          kill $PID || true; echo "(end)" >> shots/ugallery-log.txt; sleep 2
           # 4. 来源选 Unsplash、还没填 Key：弹出"壁纸"菜单截图
           defaults write $D wallSource unsplash
           SNOW_OPEN_MENU=wall $APP > shots/wallmenu-log.txt 2>&1 &

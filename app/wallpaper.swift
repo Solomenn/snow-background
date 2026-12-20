@@ -20,6 +20,8 @@
 //   unsplashNonce：今天点过几次"换一张"（Unsplash 模式下每点一次 +1，就再取一张新的）
 //   unsplashCredit / unsplashLink：现在这张的摄影师名字和主页，菜单里显示
 //   wallError：最近一次取图失败的原因，显示在菜单最下面；取图成功就清空
+// Unsplash 取到过的每一张都记在 ~/Library/Application Support/Snow/unsplash-history.json（"每日壁纸"窗口的 Unsplash 页用），
+//   每条：{ date 哪天取的, id 图片编号, file 存在哪, name 摄影师, link 摄影师主页, query 当时的关键词 }，新的在最前面，最多记 300 条
 //
 // 例：选了"每天一张 Bing 壁纸"，12 月 20 日是北极光那张
 //   点"固定这张" → wallPinned = 北极光那张；21 日、22 日都还是北极光
@@ -204,6 +206,7 @@ final class Wallpaper {
                 DispatchQueue.main.async {
                     self.busy = false
                     guard FileManager.default.fileExists(atPath: file.path) else { self.d.set("取图失败：图片下载不下来", forKey: "wallError"); self.onChange?(); return }
+                    self.addHistory(UnsplashShot(date: self.today(), id: id, file: file.path, name: name, link: link, query: self.query))
                     self.d.set(name, forKey: "unsplashCredit")
                     self.d.set(link, forKey: "unsplashLink")
                     self.d.removeObject(forKey: "wallError")
@@ -275,6 +278,34 @@ final class Wallpaper {
         if !FileManager.default.fileExists(atPath: dst.path) { try? FileManager.default.copyItem(at: src, to: dst) }
         print("已收藏到壁纸库：\(dst.path)")
         onChange?()
+    }
+
+    struct UnsplashShot: Codable { let date: String; let id: String; let file: String; let name: String; let link: String; let query: String }
+    var historyURL: URL { dir.appendingPathComponent("unsplash-history.json") }
+    // Unsplash 取到过的图（新的在前），文件已经被删掉的不算
+    func unsplashHistory() -> [UnsplashShot] {
+        guard let data = try? Data(contentsOf: historyURL), let list = try? JSONDecoder().decode([UnsplashShot].self, from: data) else { return [] }
+        return list.filter { FileManager.default.fileExists(atPath: $0.file) }
+    }
+    func addHistory(_ s: UnsplashShot) {
+        var list = unsplashHistory().filter { $0.id != s.id }
+        list.insert(s, at: 0)
+        if let data = try? JSONEncoder().encode(Array(list.prefix(300))) { try? data.write(to: historyURL) }
+    }
+
+    // 一张本地图片的中等缩略图（"每日壁纸"窗口的格子用，长边 520 像素）
+    private var bigThumbs: [String: NSImage] = [:]
+    func bigThumb(_ path: String) -> NSImage? {
+        if let t = bigThumbs[path] { return t }
+        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 520,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+              ] as CFDictionary) else { return nil }
+        let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        bigThumbs[path] = img
+        return img
     }
 
     // 一张图的小缩略图（菜单里用），用 ImageIO 只解码出小图，不把 4K 原图整张读进内存
