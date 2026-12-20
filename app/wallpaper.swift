@@ -1,36 +1,50 @@
-// 壁纸自动更换（照 Game Life 横幅"每天换一张"的做法）
+// 壁纸自动更换（照 Game Life 横幅"每天换一张"的做法）+ 固定 + 壁纸库
 //
 // 设置都存在 UserDefaults（com.solomenn.snow）里：
 //   wallSource：壁纸从哪里来，默认 "off"
-//     "off"    → 不自动换，用你自己的壁纸
-//     "bing"   → 每天一张 Bing 壁纸
-//     "folder" → 每天从 wallFolder 这个文件夹按名字顺序换一张
+//     "off"     → 不自动换，用你自己的壁纸
+//     "bing"    → 每天一张 Bing 壁纸（4K 原图）
+//     "library" → 每天从壁纸库（~/Pictures/雪花壁纸库）按名字顺序换一张
+//     "folder"  → 每天从 wallFolder 这个文件夹按名字顺序换一张
 //   wallFolder：选的文件夹的完整路径，默认空
-//   wallShift：文件夹模式下点过几次"换一张"，默认 0；每点一次 +1，往后挪一张
+//   wallShift：文件夹 / 壁纸库模式下点过几次"换一张"，默认 0；每点一次 +1，往后挪一张
 //   bingDate / bingIdx：Bing 模式下今天点过几次"换一张"。bingDate 不是今天 → 当作 0（新的一天回到今天的图）
+//   wallPinned：固定住的那张图片的完整路径，默认空（不固定）
+//     不空 → 一直用这张，不管来源是什么都不自动换；清空（取消固定）→ 马上按来源算出今天该用哪张
+//   wallCurrent：现在桌面上是哪张（这个 App 最后一次设的），"固定这张"固定的就是它
 //   wallApplied：上次设好壁纸时的"来源|日期|挪了几张|文件夹"，和这次算出来的一样就不再设（同一天不重复取）
 //   wallOriginal：第一次自动换之前你自己的壁纸路径；选回"不自动换"时换回它
 //
-// 例：选了"每天从文件夹换一张"，文件夹里有 a.jpg、b.jpg、c.jpg
-//   今天是 1970-01-01 以来的第 20442 天 → 20442 除以 3 余 0 → 用 a.jpg；明天余 1 → b.jpg
-//   今天点一次"换一张" → wallShift = 1 → (20442 + 1) 除以 3 余 1 → 马上换成 b.jpg
+// 例：选了"每天一张 Bing 壁纸"，12 月 20 日是北极光那张
+//   点"固定这张" → wallPinned = 北极光那张；21 日、22 日都还是北极光
+//   22 日取消固定 → 马上换成 22 日的 Bing 壁纸，之后每天照常换
 import AppKit
+import ImageIO
 
 final class Wallpaper {
     let d = UserDefaults.standard
     var source: String { d.string(forKey: "wallSource") ?? "off" }
     var folder: String { d.string(forKey: "wallFolder") ?? "" }
+    var pinned: String { d.string(forKey: "wallPinned") ?? "" }
+    var current: String { d.string(forKey: "wallCurrent") ?? "" }
     // Bing 今天这张图的说明（地点、摄影师），显示在菜单里；没取到时是空
-    var credit: String = UserDefaults.standard.string(forKey: "bingCredit") ?? ""
+    var credit: String { d.string(forKey: "bingCredit") ?? "" }
     var onChange: (() -> Void)?
     private var busy = false
 
-    // 存下载的 Bing 图：~/Library/Application Support/Snow/
+    // 下载的 Bing 每日壁纸放这里：~/Library/Application Support/Snow/
     let dir: URL = {
         let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Snow", isDirectory: true)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }()
+    // 壁纸库：~/Pictures/雪花壁纸库（在访达里能直接看到，自己往里放图也行）
+    let library: URL = {
+        let u = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0].appendingPathComponent("雪花壁纸库", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }()
+    static let exts = ["jpg", "jpeg", "png", "heic", "webp", "tif", "tiff", "gif", "bmp"]
 
     func today() -> String {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: Date())
@@ -43,12 +57,22 @@ final class Wallpaper {
     }
     var bingIdx: Int { d.string(forKey: "bingDate") == today() ? d.integer(forKey: "bingIdx") : 0 }
 
+    // 一个文件夹里的图片，按名字顺序（"图 2" 排在 "图 10" 前面），返回完整路径
+    func pictures(in path: String) -> [String] {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? [])
+            .filter { Wallpaper.exts.contains(($0 as NSString).pathExtension.lowercased()) }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        return names.map { (path as NSString).appendingPathComponent($0) }
+    }
+    var libraryPictures: [String] { pictures(in: library.path) }
+
     // 选来源：记住；第一次从"不自动换"改成别的时，先记下你自己现在的壁纸；改回"不自动换"时换回它
     func setSource(_ s: String) {
         if source == "off" && s != "off", let main = NSScreen.main, let cur = NSWorkspace.shared.desktopImageURL(for: main) {
             d.set(cur.path, forKey: "wallOriginal")
         }
         d.set(s, forKey: "wallSource")
+        d.set(0, forKey: "wallShift")
         d.removeObject(forKey: "wallApplied")
         if s == "off", let p = d.string(forKey: "wallOriginal") { apply(URL(fileURLWithPath: p)) }
         update(force: true)
@@ -61,71 +85,161 @@ final class Wallpaper {
         update(force: true)
     }
 
-    // "换一张"：文件夹 → 往后挪一张；Bing → 今天往前再取一天的图（Bing 最多给最近 8 天，第 8 次回到今天）
+    // 固定 path 这张：马上设成壁纸，之后不再自动换
+    func pin(_ path: String) {
+        d.set(path, forKey: "wallPinned")
+        apply(URL(fileURLWithPath: path))
+        onChange?()
+    }
+    // 取消固定：马上按来源算出今天该用哪张
+    func unpin() {
+        d.removeObject(forKey: "wallPinned")
+        d.removeObject(forKey: "wallApplied")
+        update(force: true)
+        onChange?()
+    }
+
+    // "换一张"：文件夹 / 壁纸库 → 往后挪一张；Bing → 今天往前再取一天的图（Bing 最多给最近 8 天，第 8 次回到今天）
+    // 固定着的时候点"换一张" → 先取消固定，再换
     func next() {
-        if source == "folder" { d.set(d.integer(forKey: "wallShift") + 1, forKey: "wallShift") }
+        if !pinned.isEmpty { d.removeObject(forKey: "wallPinned") }
+        if source == "folder" || source == "library" { d.set(d.integer(forKey: "wallShift") + 1, forKey: "wallShift") }
         if source == "bing" { d.set(today(), forKey: "bingDate"); d.set((bingIdx + 1) % 8, forKey: "bingIdx") }
         update(force: true)
     }
 
     // 启动时、每 10 分钟、电脑醒来时调用：算出今天该用哪张，和上次设的不一样才去设
     func update(force: Bool = false) {
+        // 固定着 → 只保证桌面上是固定的那张
+        if !pinned.isEmpty {
+            if force || current != pinned { apply(URL(fileURLWithPath: pinned)) }
+            return
+        }
         let key = [source, today(), String(d.integer(forKey: "wallShift")), String(bingIdx), folder].joined(separator: "|")
         if source == "off" || busy { return }
         if !force && d.string(forKey: "wallApplied") == key { return }
-        if source == "folder" {
-            let fm = FileManager.default
-            let exts = ["jpg", "jpeg", "png", "heic", "webp", "tif", "tiff", "gif", "bmp"]
-            let names = ((try? fm.contentsOfDirectory(atPath: folder)) ?? [])
-                .filter { exts.contains(($0 as NSString).pathExtension.lowercased()) }
-                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            guard !names.isEmpty else { print("文件夹里没有图片：\(folder)"); return }
-            let i = (dayNumber() + d.integer(forKey: "wallShift")) % names.count
-            apply(URL(fileURLWithPath: folder).appendingPathComponent(names[i]))
+        if source == "folder" || source == "library" {
+            let pics = pictures(in: source == "library" ? library.path : folder)
+            guard !pics.isEmpty else { print("文件夹里没有图片：\(source == "library" ? library.path : folder)"); return }
+            apply(URL(fileURLWithPath: pics[(dayNumber() + d.integer(forKey: "wallShift")) % pics.count]))
             d.set(key, forKey: "wallApplied")
+            onChange?()
             return
         }
-        // Bing：问今天（往前 bingIdx 天）是哪张图 → 下载 4K 版（没有就下 1920×1080）→ 设成壁纸
+        // Bing：问今天（往前 bingIdx 天）是哪张图 → 下载 4K 版 → 设成壁纸
         busy = true
-        let idx = bingIdx
-        let api = URL(string: "https://www.bing.com/HPImageArchive.aspx?format=js&idx=\(idx)&n=1&mkt=zh-CN")!
-        URLSession.shared.dataTask(with: api) { [weak self] data, _, err in
+        bingList(idx: bingIdx, n: 1) { [weak self] list in
             guard let self = self else { return }
-            guard let data = data,
-                  let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let img = (j["images"] as? [[String: Any]])?.first,
-                  let base = img["urlbase"] as? String else {
-                print("取 Bing 壁纸失败：\(err?.localizedDescription ?? "看不懂返回的内容")")
-                DispatchQueue.main.async { self.busy = false }
-                return
+            guard let img = list.first else { self.busy = false; return }
+            let file = self.dir.appendingPathComponent("bing-\(img.date).jpg")
+            self.download(img.base, to: file) { ok in
+                self.busy = false
+                guard ok else { return }
+                self.d.set(img.credit, forKey: "bingCredit")
+                self.apply(file)
+                self.d.set(key, forKey: "wallApplied")
+                self.onChange?()
             }
-            let date = img["startdate"] as? String ?? self.today()
-            let credit = img["copyright"] as? String ?? ""
-            let file = self.dir.appendingPathComponent("bing-\(date).jpg")
-            let finish = {
-                DispatchQueue.main.async {
-                    self.busy = false
-                    guard FileManager.default.fileExists(atPath: file.path) else { return }
-                    self.credit = credit
-                    self.d.set(credit, forKey: "bingCredit")
-                    self.apply(file)
-                    self.d.set(key, forKey: "wallApplied")
-                    self.onChange?()
+        }
+    }
+
+    struct BingImage { let date: String; let base: String; let credit: String; let title: String }
+
+    // 问 Bing：从今天往前第 idx 天开始，取 n 张图的信息（Bing 一次最多给 8 张）；回调在主线程
+    func bingList(idx: Int, n: Int, done: @escaping ([BingImage]) -> Void) {
+        let api = URL(string: "https://www.bing.com/HPImageArchive.aspx?format=js&idx=\(idx)&n=\(n)&mkt=zh-CN")!
+        URLSession.shared.dataTask(with: api) { data, _, err in
+            var out: [BingImage] = []
+            if let data = data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let imgs = j["images"] as? [[String: Any]] {
+                for i in imgs {
+                    guard let base = i["urlbase"] as? String, let date = i["startdate"] as? String else { continue }
+                    let credit = i["copyright"] as? String ?? ""
+                    // 标题：说明里"(©"前面那一段，例："哈姆诺伊上空的北极光，挪威 (© Piotr Krzeslak/Shutterstock)" → "哈姆诺伊上空的北极光，挪威"
+                    let title = credit.components(separatedBy: " (©").first?.trimmingCharacters(in: .whitespaces) ?? ""
+                    let pretty = date.count == 8 ? "\(date.prefix(4))-\(date.dropFirst(4).prefix(2))-\(date.suffix(2))" : date
+                    out.append(BingImage(date: pretty, base: base, credit: credit, title: title))
                 }
-            }
-            if FileManager.default.fileExists(atPath: file.path) { finish(); return }
-            let get: (String, @escaping (Bool) -> Void) -> Void = { suffix, cb in
-                URLSession.shared.downloadTask(with: URL(string: "https://www.bing.com\(base)\(suffix)")!) { tmp, resp, _ in
-                    let ok = (resp as? HTTPURLResponse)?.statusCode == 200
-                    if ok, let tmp = tmp { try? FileManager.default.moveItem(at: tmp, to: file) }
-                    cb(ok && FileManager.default.fileExists(atPath: file.path))
-                }.resume()
-            }
-            get("_UHD.jpg") { ok in if ok { finish() } else { get("_1920x1080.jpg") { _ in finish() } } }
+            } else { print("取 Bing 壁纸失败：\(err?.localizedDescription ?? "看不懂返回的内容")") }
+            DispatchQueue.main.async { done(out) }
         }.resume()
     }
 
-    // 把 url 指向的图片设成每块屏幕的桌面壁纸（等比例放大铺满，多出来的裁掉）
+    // 下载 Bing 的一张图到 file：先要 4K 原图（3840×2160），没有就要 1920×1080；文件已经有了就不再下；回调在主线程
+    func download(_ base: String, to file: URL, done: @escaping (Bool) -> Void) {
+        if FileManager.default.fileExists(atPath: file.path) { done(true); return }
+        func get(_ suffix: String, _ cb: @escaping (Bool) -> Void) {
+            URLSession.shared.downloadTask(with: URL(string: "https://www.bing.com\(base)\(suffix)")!) { tmp, resp, _ in
+                let ok = (resp as? HTTPURLResponse)?.statusCode == 200
+                if ok, let tmp = tmp { try? FileManager.default.moveItem(at: tmp, to: file) }
+                DispatchQueue.main.async { cb(ok && FileManager.default.fileExists(atPath: file.path)) }
+            }.resume()
+        }
+        get("_UHD.jpg") { ok in if ok { done(true) } else { get("_1920x1080.jpg", done) } }
+    }
+
+    // 文件名里不能有的字符换成空格
+    func safe(_ s: String) -> String {
+        s.replacingOccurrences(of: "[/:\\\\]", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+    }
+
+    // 把现在的壁纸收藏进壁纸库
+    //   Bing 的图 → 名字是"Bing 日期 标题.jpg"，例：Bing 2026-12-20 哈姆诺伊上空的北极光，挪威.jpg
+    //   别的图 → 用原来的文件名；库里已经有同名的就不再存
+    func saveCurrent() {
+        guard !current.isEmpty, FileManager.default.fileExists(atPath: current) else { return }
+        let src = URL(fileURLWithPath: current)
+        var name = src.lastPathComponent
+        if src.deletingLastPathComponent().path == dir.path, name.hasPrefix("bing-") {
+            let date = String(name.dropFirst(5).prefix(10))
+            let title = credit.components(separatedBy: " (©").first ?? ""
+            name = safe("Bing \(date) \(title)") + ".jpg"
+        }
+        let dst = library.appendingPathComponent(name)
+        if !FileManager.default.fileExists(atPath: dst.path) { try? FileManager.default.copyItem(at: src, to: dst) }
+        print("已收藏到壁纸库：\(dst.path)")
+        onChange?()
+    }
+
+    // 把 Bing 最近 15 天的 4K 壁纸都下载进壁纸库（Bing 一次最多给 8 张，所以问两次：今天起 8 张、往前第 7 天起 8 张）
+    // 已经有的不再下；全部下完调用 done(新下了几张)
+    func downloadBingRecent(done: @escaping (Int) -> Void) {
+        bingList(idx: 0, n: 8) { [weak self] a in
+            self?.bingList(idx: 7, n: 8) { b in
+                guard let self = self else { return }
+                var seen = Set<String>(), all: [BingImage] = []
+                for i in a + b where !seen.contains(i.date) { seen.insert(i.date); all.append(i) }
+                var left = all.count, added = 0
+                if left == 0 { done(0); return }
+                for i in all {
+                    let file = self.library.appendingPathComponent(self.safe("Bing \(i.date) \(i.title)") + ".jpg")
+                    let had = FileManager.default.fileExists(atPath: file.path)
+                    self.download(i.base, to: file) { ok in
+                        if ok && !had { added += 1 }
+                        left -= 1
+                        if left == 0 { print("壁纸库：新下载了 \(added) 张"); self.onChange?(); done(added) }
+                    }
+                }
+            }
+        }
+    }
+
+    // 一张图的小缩略图（菜单里用），用 ImageIO 只解码出小图，不把 4K 原图整张读进内存
+    private var thumbs: [String: NSImage] = [:]
+    func thumb(_ path: String) -> NSImage? {
+        if let t = thumbs[path] { return t }
+        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 160,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+              ] as CFDictionary) else { return nil }
+        let img = NSImage(cgImage: cg, size: NSSize(width: 64, height: 64 * CGFloat(cg.height) / CGFloat(cg.width)))
+        thumbs[path] = img
+        return img
+    }
+
+    // 把 url 指向的图片设成每块屏幕的桌面壁纸（等比例放大铺满，多出来的裁掉），记下现在是哪张
     func apply(_ url: URL) {
         for screen in NSScreen.screens {
             do {
@@ -135,6 +249,7 @@ final class Wallpaper {
                 ])
             } catch { print("设壁纸失败：\(error.localizedDescription)") }
         }
+        d.set(url.path, forKey: "wallCurrent")
         print("已设壁纸：\(url.path)")
     }
 }

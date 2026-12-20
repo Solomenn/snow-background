@@ -163,9 +163,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         player.play()
         // 只在测试时用：环境变量 SNOW_OPEN_MENU=1 时，启动 2 秒后自动点开菜单栏的雪花菜单，方便截图
-        if ProcessInfo.processInfo.environment["SNOW_OPEN_MENU"] == "1" {
+        let env = ProcessInfo.processInfo.environment
+        if env["SNOW_OPEN_MENU"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.statusItem.button?.performClick(nil) }
         }
+        // 只在测试时用：SNOW_OPEN_MENU=wall / lib → 在屏幕右上角直接弹出"壁纸"/"壁纸库"子菜单，方便截图
+        if let which = env["SNOW_OPEN_MENU"], which == "wall" || which == "lib" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self = self, let s = NSScreen.main else { return }
+                self.refreshWallMenu()
+                let m = which == "wall" ? (self.wallMenu.copy() as! NSMenu) : self.libraryMenu()
+                m.popUp(positioning: nil, at: NSPoint(x: s.frame.maxX - 420, y: s.frame.maxY - 40), in: nil)
+            }
+        }
+        // 只在测试时用：SNOW_TEST=library → 启动时把 Bing 最近 15 天的 4K 壁纸下载进壁纸库
+        if env["SNOW_TEST"] == "library" { wall.downloadBingRecent { _ in } }
         // 每秒 60 次检查：视频有新的一帧，就把它变成雪，交给每个窗口去画
         timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer!, forMode: .common)
@@ -174,13 +186,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // 每次点开菜单前，按现在的设置重新画"壁纸"子菜单（打勾的来源、文件夹名、Bing 今天的图片说明）
     func menuWillOpen(_ menu: NSMenu) { refreshWallMenu() }
 
-    // "壁纸"子菜单：
-    //   不自动换（用我自己的壁纸） / 每天一张 Bing 壁纸 / 每天从文件夹换一张 —— 三选一，选中的打勾
-    //   选择文件夹…（后面写着现在选的文件夹名）、换一张
+    // "壁纸"子菜单（从上到下）：
+    //   四选一，选中的打勾：不自动换（用我自己的壁纸） / 每天一张 Bing 壁纸 / 每天从壁纸库换一张 / 每天从文件夹换一张
+    //   固定这张（固定着就打勾）、换一张、选择文件夹…（后面写着现在选的文件夹名）
+    //   壁纸库 ▸：库里每张图一行（缩略图 + 文件名，固定着的那张打勾），点一行 → 换成它并固定；
+    //            下面是"收藏当前壁纸""下载 Bing 最近 15 天的 4K 壁纸""在访达中显示"
     //   Bing 模式下最后一行灰字：今天这张图的说明
     func refreshWallMenu() {
         wallMenu.removeAllItems()
-        for (key, title) in [("off", "不自动换（用我自己的壁纸）"), ("bing", "每天一张 Bing 壁纸"), ("folder", "每天从文件夹换一张")] {
+        for (key, title) in [("off", "不自动换（用我自己的壁纸）"), ("bing", "每天一张 Bing 壁纸"), ("library", "每天从壁纸库换一张"), ("folder", "每天从文件夹换一张")] {
             let it = NSMenuItem(title: title, action: #selector(pickWallSource(_:)), keyEquivalent: "")
             it.target = self
             it.representedObject = key
@@ -188,20 +202,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             wallMenu.addItem(it)
         }
         wallMenu.addItem(.separator())
+        let pin = NSMenuItem(title: "固定这张", action: wall.current.isEmpty && wall.pinned.isEmpty ? nil : #selector(togglePin), keyEquivalent: "")
+        pin.target = self
+        pin.state = wall.pinned.isEmpty ? .off : .on
+        wallMenu.addItem(pin)
+        let next = NSMenuItem(title: "换一张", action: wall.source == "off" ? nil : #selector(nextWall), keyEquivalent: "")
+        next.target = self
+        wallMenu.addItem(next)
         let name = wall.folder.isEmpty ? "" : "（\((wall.folder as NSString).lastPathComponent)）"
         let pick = NSMenuItem(title: "选择文件夹…" + name, action: #selector(chooseWallFolder), keyEquivalent: "")
         pick.target = self
         wallMenu.addItem(pick)
-        let next = NSMenuItem(title: "换一张", action: wall.source == "off" ? nil : #selector(nextWall), keyEquivalent: "")
-        next.target = self
-        wallMenu.addItem(next)
-        if wall.source == "bing" && !wall.credit.isEmpty {
+        wallMenu.addItem(.separator())
+        let libItem = NSMenuItem(title: "壁纸库", action: nil, keyEquivalent: "")
+        libItem.submenu = libraryMenu()
+        wallMenu.addItem(libItem)
+        if wall.source == "bing" && !wall.credit.isEmpty && wall.pinned.isEmpty {
             wallMenu.addItem(.separator())
             let c = NSMenuItem(title: wall.credit, action: nil, keyEquivalent: "")
             c.isEnabled = false
             wallMenu.addItem(c)
         }
     }
+
+    // "壁纸库"子菜单
+    func libraryMenu() -> NSMenu {
+        let m = NSMenu()
+        let pics = wall.libraryPictures
+        if pics.isEmpty {
+            let empty = NSMenuItem(title: "壁纸库里还没有图片", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            m.addItem(empty)
+        }
+        for p in pics {
+            let it = NSMenuItem(title: ((p as NSString).lastPathComponent as NSString).deletingPathExtension, action: #selector(pickLibraryPicture(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = p
+            it.image = wall.thumb(p)
+            it.state = wall.pinned == p ? .on : .off
+            m.addItem(it)
+        }
+        m.addItem(.separator())
+        for (title, sel) in [("收藏当前壁纸", #selector(saveCurrentWall)), ("下载 Bing 最近 15 天的 4K 壁纸", #selector(downloadBing)), ("在访达中显示", #selector(revealLibrary))] {
+            let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            it.target = self
+            if sel == #selector(saveCurrentWall) && wall.current.isEmpty { it.action = nil }
+            m.addItem(it)
+        }
+        return m
+    }
+
+    @objc func togglePin() {
+        if wall.pinned.isEmpty { wall.pin(wall.current) } else { wall.unpin() }
+        refreshWallMenu()
+    }
+    @objc func pickLibraryPicture(_ sender: NSMenuItem) {
+        if let p = sender.representedObject as? String { wall.pin(p) }
+        refreshWallMenu()
+    }
+    @objc func saveCurrentWall() { wall.saveCurrent(); refreshWallMenu() }
+    @objc func downloadBing() { wall.downloadBingRecent { [weak self] _ in self?.refreshWallMenu() } }
+    @objc func revealLibrary() { NSWorkspace.shared.activateFileViewerSelecting([wall.library]) }
 
     @objc func pickWallSource(_ sender: NSMenuItem) {
         let s = sender.representedObject as? String ?? "off"
@@ -295,6 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
+setvbuf(stdout, nil, _IOLBF, 0)   // print 的每一行马上写出去（测试时输出写进文件，App 被结束也不丢）
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

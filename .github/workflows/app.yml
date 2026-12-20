@@ -47,40 +47,37 @@ jobs:
           }
           defaults delete $D 2>/dev/null || true
           run default
-          defaults write $D brightness -float 4
-          run bright
-          defaults write $D brightness -float 2
-          defaults write $D onTop -bool true
-          run ontop
-          defaults write $D onTop -bool false
-          defaults write $D wallSource bing
-          run bing
-          # 文件夹模式：一红一绿两张图，按名字 a-red.png、b-green.png
+          # 红色测试图，给"固定"用
           mkdir -p "$HOME/壁纸测试"
           python3 -c "
-          import zlib,struct,sys
-          def png(p,rgb):
-              w,h=800,500
-              raw=b''.join(b'\\x00'+bytes(rgb)*w for _ in range(h))
-              c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
-              open(p,'wb').write(b'\\x89PNG\\r\\n\\x1a\\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+c(b'IDAT',zlib.compress(raw))+c(b'IEND',b''))
-          import os
-          d=os.path.expanduser('~/壁纸测试')
-          png(d+'/a-red.png',(200,40,40)); png(d+'/b-green.png',(40,170,60))
+          import zlib,struct,os
+          w,h=800,500
+          raw=b''.join(b'\\x00'+bytes((200,40,40))*w for _ in range(h))
+          c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+          open(os.path.expanduser('~/壁纸测试/a-red.png'),'wb').write(b'\\x89PNG\\r\\n\\x1a\\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+c(b'IDAT',zlib.compress(raw))+c(b'IEND',b''))
           "
-          defaults write $D wallSource folder
-          defaults write $D wallFolder "$HOME/壁纸测试"
-          defaults write $D wallShift -int 0
-          run folder0
-          defaults write $D wallShift -int 1
-          run folder1
-          defaults delete $D 2>/dev/null || true
-          SNOW_OPEN_MENU=1 $APP > shots/menu-log.txt 2>&1 &
+          defaults write $D wallSource bing
+          run bing
+          defaults write $D wallPinned "$HOME/壁纸测试/a-red.png"
+          run pinned
+          defaults delete $D wallPinned
+          run unpinned
+          # 壁纸库：启动时下载 Bing 最近 15 天的 4K 壁纸，等 40 秒
+          SNOW_TEST=library $APP > shots/library-log.txt 2>&1 &
           PID=$!
-          sleep 4
-          screencapture -x shots/menu.png
+          sleep 40
           kill $PID || true
-          echo "(end)" >> shots/menu-log.txt
+          ls -la "$HOME/Pictures/雪花壁纸库" > shots/library-files.txt
+          for f in "$HOME/Pictures/雪花壁纸库"/*; do sips -g pixelWidth -g pixelHeight "$f" | tr '\n' ' '; echo; done >> shots/library-files.txt
+          # 弹出"壁纸库"和"壁纸"两个子菜单截图
+          SNOW_OPEN_MENU=lib $APP > shots/libmenu-log.txt 2>&1 &
+          PID=$!; sleep 5; screencapture -x shots/libmenu.png; kill $PID || true
+          SNOW_OPEN_MENU=wall $APP > shots/wallmenu-log.txt 2>&1 &
+          PID=$!; sleep 5; screencapture -x shots/wallmenu.png; kill $PID || true
+          # 来源选"每天从壁纸库换一张"
+          defaults write $D wallSource library
+          run library
+          defaults delete $D 2>/dev/null || true
           cp ~/Library/Logs/DiagnosticReports/Snow* shots/ 2>/dev/null || true
           ls -la shots
       - name: 发布到 Release（tag：app）
