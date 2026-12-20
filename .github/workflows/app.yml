@@ -1,0 +1,35 @@
+name: 编译雪花 App
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', 'snow.mp4', '.github/workflows/app.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: 编译
+        run: app/build.sh
+      - name: 打包成 zip
+        run: cd app/build && ditto -c -k --keepParent Snow.app ../../Snow.zip
+      - name: 运行并截连续 6 帧（间隔 0.4 秒）
+        run: |
+          mkdir -p shots
+          screencapture -x shots/before.png || true
+          app/build/Snow.app/Contents/MacOS/Snow > shots/log.txt 2>&1 &
+          PID=$!
+          sleep 5
+          for i in 1 2 3 4 5 6; do screencapture -x shots/frame$i.png; sleep 0.4; done
+          ps -o pid,%cpu,rss,command -p $PID > shots/ps.txt || echo "App 已经退出" > shots/ps.txt
+          system_profiler SPDisplaysDataType > shots/display.txt 2>&1 || true
+          kill $PID || true
+          ls -la shots
+      - name: 发布到 Release（tag：app）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view app >/dev/null 2>&1 || gh release create app --title "雪花 App" --notes "下载 Snow.zip，解压后把 Snow.app 拖进"应用程序"文件夹。" --target main
+          gh release upload app Snow.zip shots/* --clobber
