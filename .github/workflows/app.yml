@@ -40,7 +40,7 @@ jobs:
             if kill -0 $PID 2>/dev/null; then
               ps -o pid,%cpu,rss -p $PID > shots/$1-ps.txt; kill $PID
             else
-              wait $PID; echo "App 已经退出，退出码 $?" > shots/$1-ps.txt
+              code=0; wait $PID || code=$?; echo "App 已经退出，退出码 $code" > shots/$1-ps.txt
             fi
             echo "(end)" >> shots/$1-log.txt
             sleep 1

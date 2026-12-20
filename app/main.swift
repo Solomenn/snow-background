@@ -239,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         onTop.toggle()
         UserDefaults.standard.set(onTop, forKey: "onTop")
         topItem.state = onTop ? .on : .off
-        windows.forEach(applyLevel)
+        windows.forEach { applyLevel($0); $0.orderFrontRegardless() }
     }
 
     // 窗口放在哪一层：
@@ -250,9 +250,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             w.level = .statusBar
             w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         } else {
-            applyLevel(w)
+            w.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
+            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         }
-        w.orderFrontRegardless()
     }
 
     // 每块屏幕开一个窗口：无边框、透明、鼠标点穿，层级按 onTop 决定，所有桌面空间都显示
