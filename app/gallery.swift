@@ -1,7 +1,8 @@
-// "每日壁纸"窗口：顶上切换 Bing / Unsplash 两页，下面像相册一样每张一格，排 3 列（新的在最前面）
+// "每日壁纸"窗口：顶上切换 Bing / Unsplash / 收藏 三页，下面像相册一样每张一格，排 3 列（Bing、Unsplash 新的在最前面）
 //   Bing 页：Bing 公开的最近十几天，每天一张（今天起 8 张 + 往前第 7 天起 8 张，去掉重复的日期）；缩略图用 Bing 给的 400×240 小图
 //   Unsplash 页：这个 App 按关键词从 Unsplash 取到过的每一张（每天自动取的、点"换一张"取的都算，记录见 wallpaper.swift 的 unsplashHistory）
-//   每格：缩略图、两行字（Bing：日期 + 标题；Unsplash：日期 + 摄影师 · 关键词）、两个图标按钮
+//   收藏页：壁纸库（~/Pictures/雪花壁纸库）里的每张图，按文件名顺序（和雪花菜单 → 壁纸 → 壁纸库里的顺序一样）；缩略图从原图缩出来
+//   每格：缩略图、两行字（Bing：日期 + 标题；Unsplash：日期 + 摄影师 · 关键词；收藏：文件名，不带扩展名）、两个图标按钮
 //     向下箭头 = 下载：只把这一张的原图存进壁纸库（~/Pictures/雪花壁纸库）；存过的变成绿色勾
 //     显示器   = 设为壁纸：先存进壁纸库（存过就不再存）→ 设成桌面壁纸并固定住（不再自动换）
 //   现在桌面上的那张，格子外面一圈蓝色边框
@@ -11,6 +12,7 @@
 //                   电脑上还没有这张 → 这一项是灰的
 //     删除这一天的壁纸 → 电脑上这一天的图片文件（壁纸库里的、每天自动下载的）都移到废纸篓；
 //                   Bing 页格子留着（绿勾消失，以后还能再下）；Unsplash 页这一格连同记录一起去掉；
+//                   收藏页这一项叫"删除这张壁纸"：只把壁纸库里这个文件移到废纸篓，这一格去掉；
 //                   删掉的正好是固定着的那张 → 取消固定，桌面换回当天该轮到的那张
 import AppKit
 
@@ -28,10 +30,10 @@ final class GalleryWindow: NSWindowController {
     }
 
     let wall: Wallpaper
-    var page = 0            // 0 = Bing，1 = Unsplash；默认 Bing
+    var page = 0            // 0 = Bing，1 = Unsplash，2 = 收藏；默认 Bing
     var tiles: [Tile] = []
     let grid = FlippedView()
-    let tabs = NSSegmentedControl(labels: ["Bing", "Unsplash"], trackingMode: .selectOne, target: nil, action: nil)
+    let tabs = NSSegmentedControl(labels: ["Bing", "Unsplash", "收藏"], trackingMode: .selectOne, target: nil, action: nil)
     static let cols = 3, tileW: CGFloat = 260, imgH: CGFloat = 146, tileH: CGFloat = 146 + 56, gap: CGFloat = 16, top: CGFloat = 44
 
     init(wall: Wallpaper) {
@@ -73,6 +75,12 @@ final class GalleryWindow: NSWindowController {
 
     // 取当前这一页的格子，取到后重排
     func load(done: (() -> Void)? = nil) {
+        if page == 2 {
+            tiles = wall.libraryPictures.map(libraryTile)
+            message(tiles.isEmpty ? "壁纸库里还没有图片：在 Bing、Unsplash 页点向下箭头，或在雪花菜单 → 壁纸 → 壁纸库里点\"收藏当前壁纸\"" : nil)
+            done?()
+            return
+        }
         if page == 1 {
             tiles = wall.unsplashHistory().map(unsplashTile)
             message(tiles.isEmpty ? (wall.unsplashKey.isEmpty
@@ -114,6 +122,16 @@ final class GalleryWindow: NSWindowController {
             },
             localFiles: [file, URL(fileURLWithPath: s.file)],
             onDelete: { [weak self] in self?.wall.removeHistory(s.id) })
+    }
+
+    // 收藏页的一格：壁纸库里的一个文件；它已经在壁纸库里，所以向下箭头一直是绿色勾，"设为壁纸"直接固定这个文件
+    func libraryTile(_ path: String) -> Tile {
+        let file = URL(fileURLWithPath: path)
+        return Tile(text: file.deletingPathExtension().lastPathComponent, tip: path, libraryFile: file,
+            loadThumb: { [weak self] cb in cb(self?.wall.bigThumb(path)) },
+            fetch: { cb in cb(FileManager.default.fileExists(atPath: path)) },
+            localFiles: [file],
+            onDelete: {})
     }
 
     // 格子上面显示一行灰字（text 为 nil → 不显示），再按 tiles 重排所有格子
@@ -187,7 +205,7 @@ final class GalleryWindow: NSWindowController {
     func contextMenu(_ n: Int) -> NSMenu {
         let m = NSMenu()
         let has = !tiles[n].existing.isEmpty
-        for (title, sel) in [("在访达中显示", #selector(reveal(_:))), ("删除这一天的壁纸", #selector(deleteDay(_:)))] {
+        for (title, sel) in [("在访达中显示", #selector(reveal(_:))), (page == 2 ? "删除这张壁纸" : "删除这一天的壁纸", #selector(deleteDay(_:)))] {
             let it = NSMenuItem(title: title, action: has ? sel : nil, keyEquivalent: "")
             it.target = self
             it.tag = n
@@ -215,7 +233,7 @@ final class GalleryWindow: NSWindowController {
             catch { print("移到废纸篓失败：\(f.path)：\(error.localizedDescription)") }
         }
         t.onDelete()
-        if page == 1 { load() } else { message(nil) }
+        if page == 0 { message(nil) } else { load() }
     }
 
     func iconButton(_ symbol: String, _ tip: String, _ tag: Int, _ action: Selector) -> NSButton {
