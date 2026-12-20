@@ -117,11 +117,12 @@ final class LimeSnowView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.isOpaque = false
+        reset()
     }
     required init?(coder: NSCoder) { fatalError() }
-    // 窗口大小和上次生成雪花时不一样 → 重新生成（原站在网页大小改变时也是重新生成）
-    override func layout() {
-        super.layout()
+    // 视图大小定下来或变了（和上次生成雪花时不一样）→ 重新生成雪花（原站在网页大小改变时也是重新生成）
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
         if bounds.size != lastSize { reset() }
     }
     func reset(count: Int = 150) {

@@ -81,8 +81,9 @@ jobs:
           sleep 4
           top -l 2 -s 3 -stats pid,command,cpu | grep -E "Snow|WindowServer" > shots/cpu-uncovered.txt
           kill $PID || true; sleep 2
-          # 1c. 青柠起始页的雪：跑 15 秒（雪从顶上落满屏幕）后量 CPU，再截 6 帧；然后弹出"雪的样式"子菜单截图
+          # 1c. 青柠起始页的雪（放在所有窗口前面，叠在蓝色图片上看得清）：跑 15 秒（雪从顶上落满屏幕）后量 CPU，再截 6 帧；然后弹出"雪的样式"子菜单截图
           defaults write $D snowStyle lime
+          defaults write $D onTop -bool true
           $APP > shots/lime-log.txt 2>&1 &
           PID=$!
           sleep 15
@@ -93,6 +94,7 @@ jobs:
           PID=$!; sleep 5; screencapture -x shots/stylemenu.png; kill $PID || true
           echo "(end)" >> shots/stylemenu-log.txt; sleep 2
           defaults delete $D snowStyle
+          defaults delete $D onTop
           # 2. Bing 还能用
           defaults write $D wallSource bing
           run bing
