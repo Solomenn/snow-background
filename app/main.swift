@@ -164,7 +164,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         makeWindows()
         // 壁纸：启动时按设置换一次；之后每 10 分钟、电脑醒来时再看一次（过了 0 点就换成新的一天那张）
-        wall.onChange = { [weak self] in self?.refreshWallMenu() }
+        // 壁纸有变化（换了、固定了、取消固定了）→ 菜单重画；"每日壁纸"窗口开着的话，格子也重排（边框、图钉跟着变）
+        wall.onChange = { [weak self] in
+            self?.refreshWallMenu()
+            if self?.gallery?.window?.isVisible == true { self?.gallery?.message(nil) }
+        }
         wall.update()
         let wallTimer = Timer(timeInterval: 600, repeats: true) { [weak self] _ in self?.wall.update() }
         RunLoop.main.add(wallTimer, forMode: .common)

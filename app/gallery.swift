@@ -5,6 +5,7 @@
 //     向下箭头 = 下载：只把这一张的原图存进壁纸库（~/Pictures/雪花壁纸库）；存过的变成绿色勾
 //     显示器   = 设为壁纸：先存进壁纸库（存过就不再存）→ 设成桌面壁纸并固定住（不再自动换）
 //   现在桌面上的那张，格子外面一圈蓝色边框
+//   固定着的那张（不会被每天的轮换换掉），缩略图右上角一个橙色图钉；点图钉 → 取消固定，桌面换回当天该轮到的那张
 //   右键一格：
 //     在访达中显示 → 打开访达并选中这一天的图片文件（壁纸库里有就选壁纸库里的；没有就选 ~/Library/Application Support/Snow/ 里每天自动下载的那张）；
 //                   电脑上还没有这张 → 这一项是灰的
@@ -168,6 +169,15 @@ final class GalleryWindow: NSWindowController {
         let set = iconButton("desktopcomputer", "设为壁纸并固定", n, #selector(setWallpaper(_:)))
         set.frame = NSRect(x: frame.width - 28, y: GalleryWindow.imgH + 8, width: 26, height: 26)
         v.addSubview(set)
+        if t.localFiles.contains(where: { $0.path == wall.pinned }) {
+            let pin = iconButton("pin.circle.fill", "已固定在桌面上，点一下取消固定", n, #selector(unpin(_:)))
+            pin.frame = NSRect(x: frame.width - 34, y: 6, width: 28, height: 28)
+            pin.contentTintColor = .systemOrange
+            pin.wantsLayer = true
+            pin.layer?.backgroundColor = NSColor.white.cgColor
+            pin.layer?.cornerRadius = 14
+            v.addSubview(pin)
+        }
         let menu = contextMenu(n)
         v.menu = menu; img.menu = menu; label.menu = menu
         return v
@@ -185,6 +195,8 @@ final class GalleryWindow: NSWindowController {
         }
         return m
     }
+
+    @objc func unpin(_ sender: NSButton) { wall.unpin(); message(nil) }
 
     @objc func reveal(_ sender: NSMenuItem) {
         guard sender.tag < tiles.count, let f = tiles[sender.tag].existing.first else { return }
