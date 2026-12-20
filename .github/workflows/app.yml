@@ -18,6 +18,16 @@ jobs:
       - name: 运行并截连续 6 帧（间隔 0.4 秒）
         run: |
           mkdir -p shots
+          # 先在后面打开一张亮蓝色的图，看雪是不是叠在它上面、黑色部分是不是透明的
+          python3 -c "
+          import zlib,struct
+          w,h=900,600
+          raw=b''.join(b'\\x00'+bytes([70,140,220])*w for _ in range(h))
+          c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
+          open('bg.png','wb').write(b'\\x89PNG\\r\\n\\x1a\\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+c(b'IDAT',zlib.compress(raw))+c(b'IEND',b''))
+          "
+          open -a Preview bg.png
+          sleep 4
           screencapture -x shots/before.png || true
           app/build/Snow.app/Contents/MacOS/Snow > shots/log.txt 2>&1 &
           PID=$!
