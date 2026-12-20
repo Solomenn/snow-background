@@ -1,4 +1,4 @@
-// 雪花 — 一个透明、鼠标可以点穿、浮在所有窗口最前面的全屏窗口，循环播放 snow.mp4 里的雪。
+// 雪花 — 一个透明、鼠标可以点穿的全屏窗口，放在桌面壁纸上面、桌面图标和所有窗口后面，循环播放 snow.mp4 里的雪。
 //
 // snow.mp4 是黑底灰白雪的视频。每一帧这样变成"透明底的雪"：
 //   视频里一个像素的亮度 v（0 到 1）→ 这个像素的不透明度 = v，颜色 = 白色。
@@ -121,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         RunLoop.main.add(timer!, forMode: .common)
     }
 
-    // 每块屏幕开一个窗口：无边框、透明、鼠标点穿、浮在普通窗口和全屏 App 之上，所有桌面空间都显示
+    // 每块屏幕开一个窗口：无边框、透明、鼠标点穿，层级 = 桌面壁纸那一层 + 1（在壁纸上面，在桌面图标和所有窗口下面），所有桌面空间都显示
     func makeWindows() {
         windows.forEach { $0.orderOut(nil) }
         windows = NSScreen.screens.map { screen in
@@ -130,8 +130,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.backgroundColor = .clear
             w.hasShadow = false
             w.ignoresMouseEvents = true
-            w.level = .statusBar
-            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+            w.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
+            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
             w.isReleasedWhenClosed = false
             let frame = NSRect(origin: .zero, size: screen.frame.size)
             if let device = device {
