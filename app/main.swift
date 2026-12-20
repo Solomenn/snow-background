@@ -189,8 +189,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // "壁纸"子菜单（从上到下）：
     //   四选一，选中的打勾：不自动换（用我自己的壁纸） / 每天一张 Bing 壁纸 / 每天从壁纸库换一张 / 每天从文件夹换一张
     //   固定这张（固定着就打勾）、换一张、选择文件夹…（后面写着现在选的文件夹名）
-    //   壁纸库 ▸：库里每张图一行（缩略图 + 文件名，固定着的那张打勾），点一行 → 换成它并固定；
-    //            下面是"收藏当前壁纸""下载 Bing 最近 15 天的 4K 壁纸""在访达中显示"
+    //   壁纸库 ▸：上面是"收藏当前壁纸""下载 Bing 最近 15 天的 4K 壁纸""在访达中显示"；
+    //            下面库里每张图一行（缩略图 + 文件名，固定着的那张打勾），点一行 → 换成它并固定
     //   Bing 模式下最后一行灰字：今天这张图的说明
     func refreshWallMenu() {
         wallMenu.removeAllItems()
@@ -225,9 +225,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // "壁纸库"子菜单
+    // "壁纸库"子菜单：最上面三行是"收藏当前壁纸""下载 Bing 最近 15 天的 4K 壁纸""在访达中显示"（图多时也一直看得到），
+    // 下面库里每张图一行（缩略图 + 文件名，按名字顺序，固定着的那张打勾）
     func libraryMenu() -> NSMenu {
         let m = NSMenu()
+        for (title, sel) in [("收藏当前壁纸", #selector(saveCurrentWall)), ("下载 Bing 最近 15 天的 4K 壁纸", #selector(downloadBing)), ("在访达中显示", #selector(revealLibrary))] {
+            let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            it.target = self
+            if sel == #selector(saveCurrentWall) && wall.current.isEmpty { it.action = nil }
+            m.addItem(it)
+        }
+        m.addItem(.separator())
         let pics = wall.libraryPictures
         if pics.isEmpty {
             let empty = NSMenuItem(title: "壁纸库里还没有图片", action: nil, keyEquivalent: "")
@@ -240,13 +248,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             it.representedObject = p
             it.image = wall.thumb(p)
             it.state = wall.pinned == p ? .on : .off
-            m.addItem(it)
-        }
-        m.addItem(.separator())
-        for (title, sel) in [("收藏当前壁纸", #selector(saveCurrentWall)), ("下载 Bing 最近 15 天的 4K 壁纸", #selector(downloadBing)), ("在访达中显示", #selector(revealLibrary))] {
-            let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
-            it.target = self
-            if sel == #selector(saveCurrentWall) && wall.current.isEmpty { it.action = nil }
             m.addItem(it)
         }
         return m

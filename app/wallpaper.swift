@@ -12,7 +12,8 @@
 //   wallPinned：固定住的那张图片的完整路径，默认空（不固定）
 //     不空 → 一直用这张，不管来源是什么都不自动换；清空（取消固定）→ 马上按来源算出今天该用哪张
 //   wallCurrent：现在桌面上是哪张（这个 App 最后一次设的），"固定这张"固定的就是它
-//   wallApplied：上次设好壁纸时的"来源|日期|挪了几张|文件夹"，和这次算出来的一样就不再设（同一天不重复取）
+//   wallApplied：上次按来源设好壁纸时的"来源|日期|挪了几张|文件夹"，和这次算出来的一样就不再设（同一天不重复取）
+//   wallAppliedPath：上次按来源设的是哪张；桌面上现在不是它（比如刚取消固定）→ 就算同一天也重新设
 //   wallOriginal：第一次自动换之前你自己的壁纸路径；选回"不自动换"时换回它
 //
 // 例：选了"每天一张 Bing 壁纸"，12 月 20 日是北极光那张
@@ -117,12 +118,15 @@ final class Wallpaper {
         }
         let key = [source, today(), String(d.integer(forKey: "wallShift")), String(bingIdx), folder].joined(separator: "|")
         if source == "off" || busy { return }
-        if !force && d.string(forKey: "wallApplied") == key { return }
+        let onDesk = current == (d.string(forKey: "wallAppliedPath") ?? "")
+        if !force && onDesk && d.string(forKey: "wallApplied") == key { return }
         if source == "folder" || source == "library" {
             let pics = pictures(in: source == "library" ? library.path : folder)
             guard !pics.isEmpty else { print("文件夹里没有图片：\(source == "library" ? library.path : folder)"); return }
-            apply(URL(fileURLWithPath: pics[(dayNumber() + d.integer(forKey: "wallShift")) % pics.count]))
+            let pick = pics[(dayNumber() + d.integer(forKey: "wallShift")) % pics.count]
+            apply(URL(fileURLWithPath: pick))
             d.set(key, forKey: "wallApplied")
+            d.set(pick, forKey: "wallAppliedPath")
             onChange?()
             return
         }
@@ -138,6 +142,7 @@ final class Wallpaper {
                 self.d.set(img.credit, forKey: "bingCredit")
                 self.apply(file)
                 self.d.set(key, forKey: "wallApplied")
+                self.d.set(file.path, forKey: "wallAppliedPath")
                 self.onChange?()
             }
         }
