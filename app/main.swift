@@ -83,7 +83,7 @@ final class ImageSnowView: NSView {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var windows: [NSWindow] = []
     var player: AVPlayer!
     var output: AVPlayerItemVideoOutput!
@@ -97,9 +97,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var gain: Double = UserDefaults.standard.object(forKey: "brightness") as? Double ?? 2.0
     var onTop: Bool = UserDefaults.standard.bool(forKey: "onTop")
     var topItem: NSMenuItem!
+    let wall = Wallpaper()
+    var wallMenu = NSMenu()
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        // 菜单栏上一个雪花图标，点开是：亮度滑块（左边小太阳 = 淡，右边大太阳 = 亮）、"显示在所有窗口前面"开关、"退出"
+        // 菜单栏上一个雪花图标，点开是：亮度滑块（左边小太阳 = 淡，右边大太阳 = 亮）、"显示在所有窗口前面"开关、"壁纸"子菜单、"退出"
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "snowflake", accessibilityDescription: "雪花")
         let menu = NSMenu()
@@ -120,7 +122,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         topItem.target = self
         topItem.state = onTop ? .on : .off
         menu.addItem(topItem)
+        let wallItem = NSMenuItem(title: "壁纸", action: nil, keyEquivalent: "")
+        wallItem.submenu = wallMenu
+        menu.addItem(wallItem)
         menu.addItem(.separator())
+        menu.delegate = self
+        refreshWallMenu()
         menu.addItem(NSMenuItem(title: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
 
@@ -141,6 +148,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         makeWindows()
+        // 壁纸：启动时按设置换一次；之后每 10 分钟、电脑醒来时再看一次（过了 0 点就换成新的一天那张）
+        wall.onChange = { [weak self] in self?.refreshWallMenu() }
+        wall.update()
+        let wallTimer = Timer(timeInterval: 600, repeats: true) { [weak self] _ in self?.wall.update() }
+        RunLoop.main.add(wallTimer, forMode: .common)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.wall.update()
+        }
         // 接上或拔掉显示器、改分辨率时，按新的屏幕重新开窗口
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.makeWindows()
@@ -155,6 +170,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer!, forMode: .common)
     }
+
+    // 每次点开菜单前，按现在的设置重新画"壁纸"子菜单（打勾的来源、文件夹名、Bing 今天的图片说明）
+    func menuWillOpen(_ menu: NSMenu) { refreshWallMenu() }
+
+    // "壁纸"子菜单：
+    //   不自动换（用我自己的壁纸） / 每天一张 Bing 壁纸 / 每天从文件夹换一张 —— 三选一，选中的打勾
+    //   选择文件夹…（后面写着现在选的文件夹名）、换一张
+    //   Bing 模式下最后一行灰字：今天这张图的说明
+    func refreshWallMenu() {
+        wallMenu.removeAllItems()
+        for (key, title) in [("off", "不自动换（用我自己的壁纸）"), ("bing", "每天一张 Bing 壁纸"), ("folder", "每天从文件夹换一张")] {
+            let it = NSMenuItem(title: title, action: #selector(pickWallSource(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = key
+            it.state = wall.source == key ? .on : .off
+            wallMenu.addItem(it)
+        }
+        wallMenu.addItem(.separator())
+        let name = wall.folder.isEmpty ? "" : "（\((wall.folder as NSString).lastPathComponent)）"
+        let pick = NSMenuItem(title: "选择文件夹…" + name, action: #selector(chooseWallFolder), keyEquivalent: "")
+        pick.target = self
+        wallMenu.addItem(pick)
+        let next = NSMenuItem(title: "换一张", action: wall.source == "off" ? nil : #selector(nextWall), keyEquivalent: "")
+        next.target = self
+        wallMenu.addItem(next)
+        if wall.source == "bing" && !wall.credit.isEmpty {
+            wallMenu.addItem(.separator())
+            let c = NSMenuItem(title: wall.credit, action: nil, keyEquivalent: "")
+            c.isEnabled = false
+            wallMenu.addItem(c)
+        }
+    }
+
+    @objc func pickWallSource(_ sender: NSMenuItem) {
+        let s = sender.representedObject as? String ?? "off"
+        // 选"每天从文件夹换一张"但还没选过文件夹 → 先弹出选文件夹的窗口
+        if s == "folder" && wall.folder.isEmpty { chooseWallFolder(); if wall.folder.isEmpty { return } }
+        wall.setSource(s)
+        refreshWallMenu()
+    }
+
+    // 弹出选文件夹的窗口；选好 → 记下，来源也改成"每天从文件夹换一张"
+    @objc func chooseWallFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "用这个文件夹"
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        wall.setFolder(url.path)
+        if wall.source != "folder" { wall.setSource("folder") }
+        refreshWallMenu()
+    }
+
+    @objc func nextWall() { wall.next() }
 
     // 拖动亮度滑块时调用：记下新的亮度倍数，存起来，并马上用最近一帧重画
     @objc func brightnessChanged(_ sender: NSSlider) {
