@@ -120,7 +120,9 @@ function draw() {
       if (s * k > 4 * Math.max(cv.width, cv.height)) continue;
     }
     ctx.globalAlpha = Math.max(0, Math.min(1, a));
-    const sx = ox + x * k, sy = oy + (H - y) * k, ss = s * k; // 场景 y 轴朝上，画布 y 轴朝下
+    // genericparticle.vert → common_particles.h 的 ComputeParticlePosition：贴图边长 = 传给着色器的 in_ParticleSize；
+    // 参考实现 WPParticleRawGener.cpp 传的是 p.size / 2.0f，所以画出来的边长是 sizerandom 的一半
+    const sx = ox + x * k, sy = oy + (H - y) * k, ss = s / 2 * k; // 场景 y 轴朝上，画布 y 轴朝下
     ctx.drawImage(tintTex(p.r, p.g, p.b), sx - ss / 2, sy - ss / 2, ss, ss);
   }
   ctx.globalCompositeOperation = 'source-over';
