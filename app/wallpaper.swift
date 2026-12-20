@@ -277,29 +277,6 @@ final class Wallpaper {
         onChange?()
     }
 
-    // 把 Bing 最近 15 天的 4K 壁纸都下载进壁纸库（Bing 一次最多给 8 张，所以问两次：今天起 8 张、往前第 7 天起 8 张）
-    // 已经有的不再下；全部下完调用 done(新下了几张)
-    func downloadBingRecent(done: @escaping (Int) -> Void) {
-        bingList(idx: 0, n: 8) { [weak self] a in
-            self?.bingList(idx: 7, n: 8) { b in
-                guard let self = self else { return }
-                var seen = Set<String>(), all: [BingImage] = []
-                for i in a + b where !seen.contains(i.date) { seen.insert(i.date); all.append(i) }
-                var left = all.count, added = 0
-                if left == 0 { done(0); return }
-                for i in all {
-                    let file = self.library.appendingPathComponent(self.safe("Bing \(i.date) \(i.title)") + ".jpg")
-                    let had = FileManager.default.fileExists(atPath: file.path)
-                    self.download(i.base, to: file) { ok in
-                        if ok && !had { added += 1 }
-                        left -= 1
-                        if left == 0 { print("壁纸库：新下载了 \(added) 张"); self.onChange?(); done(added) }
-                    }
-                }
-            }
-        }
-    }
-
     // 一张图的小缩略图（菜单里用），用 ImageIO 只解码出小图，不把 4K 原图整张读进内存
     private var thumbs: [String: NSImage] = [:]
     func thumb(_ path: String) -> NSImage? {

@@ -195,8 +195,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 m.popUp(positioning: nil, at: NSPoint(x: s.frame.maxX - 420, y: s.frame.maxY - 40), in: nil)
             }
         }
-        // 只在测试时用：SNOW_TEST=library → 启动时把 Bing 最近 15 天的 4K 壁纸下载进壁纸库
-        if env["SNOW_TEST"] == "library" { wall.downloadBingRecent { _ in } }
+        // 只在测试时用：SNOW_OPEN_GALLERY=1 → 启动时打开"Bing 每日壁纸"窗口；
+        //   再加 SNOW_TEST=gallery → 列表取到后，下载第 2 张、把第 3 张设为壁纸
+        if env["SNOW_OPEN_GALLERY"] == "1" {
+            openGallery()
+            if env["SNOW_TEST"] == "gallery" {
+                gallery?.load { [weak self] in
+                    self?.gallery?.download(index: 1, thenSet: false) { self?.gallery?.download(index: 2, thenSet: true) }
+                }
+            }
+        }
         // 每秒 48 次检查（视频每秒 24 帧，每帧检查两次）：视频有新的一帧，就把它变成雪，交给每个窗口去画
         startTimer()
     }
@@ -207,7 +215,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // "壁纸"子菜单（从上到下）：
     //   四选一，选中的打勾：不自动换（用我自己的壁纸） / 每天一张 Bing 壁纸 / 每天从壁纸库换一张 / 每天从文件夹换一张
     //   固定这张（固定着就打勾）、换一张、选择文件夹…（后面写着现在选的文件夹名）
-    //   壁纸库 ▸：上面是"收藏当前壁纸""下载 Bing 最近 15 天的 4K 壁纸""在访达中显示"；
+    //   Bing 每日壁纸…：打开一个窗口，每天一格缩略图，可以单独下载某一天、设为壁纸（见 gallery.swift）
+    //   壁纸库 ▸：上面是"收藏当前壁纸""在访达中显示"；
     //            下面库里每张图一行（缩略图 + 文件名，固定着的那张打勾），点一行 → 换成它并固定
     //   Bing 模式下最后一行灰字：今天这张图的说明
     func refreshWallMenu() {
@@ -240,6 +249,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pick.target = self
         wallMenu.addItem(pick)
         wallMenu.addItem(.separator())
+        let gal = NSMenuItem(title: "Bing 每日壁纸…", action: #selector(openGallery), keyEquivalent: "")
+        gal.target = self
+        wallMenu.addItem(gal)
         let libItem = NSMenuItem(title: "壁纸库", action: nil, keyEquivalent: "")
         libItem.submenu = libraryMenu()
         wallMenu.addItem(libItem)
@@ -258,11 +270,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !notes.isEmpty { wallMenu.addItem(.separator()); notes.forEach { wallMenu.addItem($0) } }
     }
 
-    // "壁纸库"子菜单：最上面三行是"收藏当前壁纸""下载 Bing 最近 15 天的 4K 壁纸""在访达中显示"（图多时也一直看得到），
+    // "壁纸库"子菜单：最上面两行是"收藏当前壁纸""在访达中显示"（图多时也一直看得到），
     // 下面库里每张图一行（缩略图 + 文件名，按名字顺序，固定着的那张打勾）
     func libraryMenu() -> NSMenu {
         let m = NSMenu()
-        for (title, sel) in [("收藏当前壁纸", #selector(saveCurrentWall)), ("下载 Bing 最近 15 天的 4K 壁纸", #selector(downloadBing)), ("在访达中显示", #selector(revealLibrary))] {
+        for (title, sel) in [("收藏当前壁纸", #selector(saveCurrentWall)), ("在访达中显示", #selector(revealLibrary))] {
             let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
             it.target = self
             if sel == #selector(saveCurrentWall) && wall.current.isEmpty { it.action = nil }
@@ -321,7 +333,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshWallMenu()
     }
     @objc func saveCurrentWall() { wall.saveCurrent(); refreshWallMenu() }
-    @objc func downloadBing() { wall.downloadBingRecent { [weak self] _ in self?.refreshWallMenu() } }
+    var gallery: GalleryWindow?
+    @objc func openGallery() {
+        if gallery == nil { gallery = GalleryWindow(wall: wall) }
+        gallery?.show()
+    }
     @objc func revealLibrary() { NSWorkspace.shared.activateFileViewerSelecting([wall.library]) }
 
     @objc func pickWallSource(_ sender: NSMenuItem) {

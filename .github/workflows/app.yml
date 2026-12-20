@@ -84,7 +84,15 @@ jobs:
           # 2. Bing 还能用
           defaults write $D wallSource bing
           run bing
-          # 3. 来源选 Unsplash、还没填 Key：弹出"壁纸"菜单截图
+          # 3. "Bing 每日壁纸"窗口：打开、等缩略图，截图；然后下载第 2 张、把第 3 张设为壁纸，再截图，列出壁纸库
+          SNOW_OPEN_GALLERY=1 SNOW_TEST=gallery $APP > shots/gallery-log.txt 2>&1 &
+          PID=$!
+          sleep 8; screencapture -x shots/gallery1.png
+          sleep 25; screencapture -x shots/gallery2.png
+          ls -la "$HOME/Pictures/雪花壁纸库" > shots/gallery-files.txt 2>&1
+          for f in "$HOME/Pictures/雪花壁纸库"/*; do sips -g pixelWidth -g pixelHeight "$f" | tr '\n' ' '; echo; done >> shots/gallery-files.txt
+          kill $PID || true; echo "(end)" >> shots/gallery-log.txt; sleep 2
+          # 4. 来源选 Unsplash、还没填 Key：弹出"壁纸"菜单截图
           defaults write $D wallSource unsplash
           SNOW_OPEN_MENU=wall $APP > shots/wallmenu-log.txt 2>&1 &
           PID=$!; sleep 5; screencapture -x shots/wallmenu.png; kill $PID || true
