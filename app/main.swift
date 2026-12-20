@@ -1,5 +1,8 @@
-// 雪花 — 一个透明、鼠标可以点穿的全屏窗口，循环播放 snow.mp4 里的雪。
+// 雪花 — 一个透明、鼠标可以点穿的全屏窗口，在里面下雪。
 // 默认放在桌面壁纸上面、桌面图标和所有窗口后面；菜单栏雪花图标里可以改成"显示在所有窗口前面"，也可以调雪的亮度。
+// 雪有两种样式，在菜单栏雪花菜单的"雪的样式"里二选一：
+//   视频雪（默认）：循环播放 snow.mp4 里的雪，做法见下面
+//   青柠起始页的雪：150 个白色实心圆点从上往下落，见 LimeSnowView
 //
 // snow.mp4 是黑底灰白雪的视频。每一帧这样变成"透明底的雪"：
 //   视频里一个像素的亮度 v（0 到 1）→ 这个像素的不透明度 a = min(1, v × 亮度倍数)，颜色 = 白色。
@@ -97,6 +100,73 @@ final class ImageSnowView: NSView {
     }
 }
 
+// 青柠起始页的雪：照抄青柠起始页（www.limestart.cn）打包文件 assets/index-CN0KxFht.js 里画雪的组件 pL，参数一个不改。
+//   窗口大小定下来（或变了）时，重新生成 150 片雪花，每片雪花在生成时随机定下：
+//     size 半径 = 1 ~ 4 点；opacity 不透明度 = 0.3 ~ 1；speed 每帧下落 = 1 ~ 3 点；wind 每帧横移 = −0.25 ~ 0.25 点（负数往左，正数往右）
+//     x = 0 ~ 窗口宽度；y = −窗口高度 ~ 0（y 从窗口顶边往下算，负数在窗口上面看不见，所以刚打开时雪是从顶上陆续落下来的）
+//   每帧（每秒 60 帧）每片雪花：y 加 speed，x 加 wind；
+//     y 超过窗口高度（落出底边）→ x 重新随机成 0 ~ 窗口宽度，y 重新随机成 −20 ~ 0，size、opacity、speed、wind 不变
+//     x 小于 0（从左边出去）→ x = 窗口宽度；x 大于窗口宽度（从右边出去）→ x = 0
+//   每片雪花是一个白色圆形图层，所以亮度滑块对这种雪不起作用
+final class LimeSnowView: NSView {
+    struct Flake { var opacity, size, speed, wind, x, y: CGFloat }
+    var flakes: [Flake] = []
+    var dots: [CALayer] = []
+    var lastSize = CGSize.zero
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.isOpaque = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    // 窗口大小和上次生成雪花时不一样 → 重新生成（原站在网页大小改变时也是重新生成）
+    override func layout() {
+        super.layout()
+        if bounds.size != lastSize { reset() }
+    }
+    func reset(count: Int = 150) {
+        lastSize = bounds.size
+        let w = bounds.width, h = bounds.height
+        let r = { CGFloat.random(in: 0..<1) }
+        flakes = (0..<count).map { _ in
+            Flake(opacity: r() * 0.7 + 0.3, size: r() * 3 + 1, speed: r() * 2 + 1, wind: r() * 0.5 - 0.25, x: r() * w, y: r() * -h)
+        }
+        dots.forEach { $0.removeFromSuperlayer() }
+        dots = flakes.map { f in
+            let d = CALayer()
+            d.backgroundColor = NSColor.white.cgColor
+            d.opacity = Float(f.opacity)
+            d.bounds = CGRect(x: 0, y: 0, width: f.size * 2, height: f.size * 2)
+            d.cornerRadius = f.size
+            layer?.addSublayer(d)
+            return d
+        }
+        place()
+    }
+    // 走一帧：按上面的规则移动每片雪花，再把圆点放到新位置
+    func step() {
+        let w = bounds.width, h = bounds.height
+        for i in flakes.indices {
+            flakes[i].y += flakes[i].speed
+            flakes[i].x += flakes[i].wind
+            if flakes[i].y > h {
+                flakes[i].x = CGFloat.random(in: 0..<1) * w
+                flakes[i].y = CGFloat.random(in: 0..<1) * -20
+            }
+            if flakes[i].x < 0 { flakes[i].x = w } else if flakes[i].x > w { flakes[i].x = 0 }
+        }
+        place()
+    }
+    // 把每个圆点的中心放到 (x, y)；图层的 y 从窗口底边往上算，所以写成 窗口高度 − y；关掉图层自带的动画，圆点直接跳到新位置
+    func place() {
+        let h = bounds.height
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (d, f) in zip(dots, flakes) { d.position = CGPoint(x: f.x, y: h - f.y) }
+        CATransaction.commit()
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var windows: [NSWindow] = []
     var player: AVPlayer!
@@ -105,17 +175,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var statusItem: NSStatusItem!
     let device = MTLCreateSystemDefaultDevice()
     var lastBuffer: CVPixelBuffer?
-    // 两个设置都存在 UserDefaults（com.solomenn.snow）里，下次打开 App 还是上次的值
+    // 三个设置都存在 UserDefaults（com.solomenn.snow）里，下次打开 App 还是上次的值
     //   brightness：亮度倍数，没存过时 = 2
     //   onTop：是否显示在所有窗口前面，没存过时 = false（只在桌面背景上）
+    //   snowStyle：雪的样式，"video" = 视频雪，"lime" = 青柠起始页的雪；没存过时 = "video"
     var gain: Double = UserDefaults.standard.object(forKey: "brightness") as? Double ?? 2.0
     var onTop: Bool = UserDefaults.standard.bool(forKey: "onTop")
+    var style: String = UserDefaults.standard.string(forKey: "snowStyle") ?? "video"
     var topItem: NSMenuItem!
+    var slider: NSSlider!
+    var styleMenu = NSMenu()
     let wall = Wallpaper()
     var wallMenu = NSMenu()
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        // 菜单栏上一个雪花图标，点开是：亮度滑块（左边小太阳 = 淡，右边大太阳 = 亮）、"显示在所有窗口前面"开关、"壁纸"子菜单、"退出"
+        // 菜单栏上一个雪花图标，点开是：亮度滑块（左边小太阳 = 淡，右边大太阳 = 亮）、"显示在所有窗口前面"开关、"雪的样式"子菜单、"壁纸"子菜单、"退出"
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "snowflake", accessibilityDescription: "雪花")
         let menu = NSMenu()
@@ -124,7 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lo.image = NSImage(systemSymbolName: "sun.min", accessibilityDescription: "淡")
         let hi = NSImageView(frame: NSRect(x: 210, y: 7, width: 16, height: 16))
         hi.image = NSImage(systemSymbolName: "sun.max", accessibilityDescription: "亮")
-        let slider = NSSlider(value: gain, minValue: 1, maxValue: 5, target: self, action: #selector(brightnessChanged(_:)))
+        slider = NSSlider(value: gain, minValue: 1, maxValue: 5, target: self, action: #selector(brightnessChanged(_:)))
         slider.frame = NSRect(x: 36, y: 5, width: 168, height: 20)
         slider.isContinuous = true
         [lo, slider, hi].forEach { row.addSubview($0) }
@@ -136,6 +210,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         topItem.target = self
         topItem.state = onTop ? .on : .off
         menu.addItem(topItem)
+        let styleItem = NSMenuItem(title: "雪的样式", action: nil, keyEquivalent: "")
+        styleItem.submenu = styleMenu
+        menu.addItem(styleItem)
+        refreshStyleMenu()
         let wallItem = NSMenuItem(title: "壁纸", action: nil, keyEquivalent: "")
         wallItem.submenu = wallMenu
         menu.addItem(wallItem)
@@ -159,7 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         player.actionAtItemEnd = .none
         NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             self?.player.seek(to: .zero)
-            if self?.playing == true { self?.player.play() }
+            if self?.playing == true && self?.style == "video" { self?.player.play() }
         }
 
         makeWindows()
@@ -180,7 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.makeWindows()
         }
 
-        player.play()
+        if style == "video" { player.play() }
         // 雪窗口被别的窗口完全挡住（比如窗口铺满了屏幕）→ 暂停播放、停掉每秒 48 次的检查；露出来一点 → 接着播
         NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] _ in
             self?.updatePlayback()
@@ -190,12 +268,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if env["SNOW_OPEN_MENU"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.statusItem.button?.performClick(nil) }
         }
-        // 只在测试时用：SNOW_OPEN_MENU=wall / lib → 在屏幕右上角直接弹出"壁纸"/"壁纸库"子菜单，方便截图
-        if let which = env["SNOW_OPEN_MENU"], which == "wall" || which == "lib" {
+        // 只在测试时用：SNOW_OPEN_MENU=wall / lib / style → 在屏幕右上角直接弹出"壁纸"/"壁纸库"/"雪的样式"子菜单，方便截图
+        if let which = env["SNOW_OPEN_MENU"], which == "wall" || which == "lib" || which == "style" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                 guard let self = self, let s = NSScreen.main else { return }
                 self.refreshWallMenu()
-                let m = which == "wall" ? (self.wallMenu.copy() as! NSMenu) : self.libraryMenu()
+                let m = which == "wall" ? (self.wallMenu.copy() as! NSMenu) : which == "lib" ? self.libraryMenu() : (self.styleMenu.copy() as! NSMenu)
                 m.popUp(positioning: nil, at: NSPoint(x: s.frame.maxX - 420, y: s.frame.maxY - 40), in: nil)
             }
         }
@@ -223,7 +301,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
-        // 每秒 48 次检查（视频每秒 24 帧，每帧检查两次）：视频有新的一帧，就把它变成雪，交给每个窗口去画
+        // 视频雪：每秒 48 次检查（视频每秒 24 帧，每帧检查两次）：视频有新的一帧，就把它变成雪，交给每个窗口去画
+        // 青柠起始页的雪：每秒 60 次，每个窗口里的雪花走一帧
         startTimer()
     }
 
@@ -384,6 +463,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func nextWall() { wall.next() }
 
+    // "雪的样式"子菜单：两行二选一，选中的打勾；选青柠起始页的雪时亮度滑块变灰（对它不起作用）
+    func refreshStyleMenu() {
+        styleMenu.removeAllItems()
+        for (key, title) in [("video", "视频雪"), ("lime", "青柠起始页的雪")] {
+            let it = NSMenuItem(title: title, action: #selector(pickStyle(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = key
+            it.state = style == key ? .on : .off
+            styleMenu.addItem(it)
+        }
+        slider.isEnabled = style == "video"
+    }
+
+    // 点"雪的样式"里的一行时调用：记下新样式，存起来，按新样式重新开窗口；
+    //   新样式是视频雪且雪没被挡住 → 接着播视频；新样式是青柠起始页的雪 → 视频暂停
+    //   然后按新样式重开计时器（视频雪每秒 48 次，青柠起始页的雪每秒 60 次）
+    @objc func pickStyle(_ sender: NSMenuItem) {
+        let s = sender.representedObject as? String ?? "video"
+        guard s != style else { return }
+        style = s
+        UserDefaults.standard.set(style, forKey: "snowStyle")
+        refreshStyleMenu()
+        makeWindows()
+        if style == "video" {
+            if playing { player.play() }
+            if let b = lastBuffer { show(snowImage(from: b, gain: gain)) }
+        } else {
+            player.pause()
+        }
+        if playing { startTimer() }
+    }
+
     // 拖动亮度滑块时调用：记下新的亮度倍数，存起来，并马上用最近一帧重画
     @objc func brightnessChanged(_ sender: NSSlider) {
         gain = sender.doubleValue
@@ -424,7 +535,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             applyLevel(w)
             w.isReleasedWhenClosed = false
             let frame = NSRect(origin: .zero, size: screen.frame.size)
-            if let device = device {
+            if style == "lime" {
+                w.contentView = LimeSnowView(frame: frame)
+            } else if let device = device {
                 w.contentView = MetalSnowView(frame: frame, device: device)
             } else {
                 w.contentView = ImageSnowView(frame: frame)
@@ -439,7 +552,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var playing = true
     func startTimer() {
         timer?.invalidate()
-        timer = Timer(timeInterval: 1.0 / 48.0, repeats: true) { [weak self] _ in self?.tick() }
+        timer = Timer(timeInterval: style == "lime" ? 1.0 / 60.0 : 1.0 / 48.0, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer!, forMode: .common)
     }
     // 看每个雪窗口有没有露出来（macOS 给的 occlusionState 里有 .visible 就是露出来了），决定播还是停
@@ -447,7 +560,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let visible = windows.contains { $0.occlusionState.contains(.visible) }
         if visible && !playing {
             playing = true
-            player.play()
+            if style == "video" { player.play() }
             startTimer()
             print("雪露出来了：接着播")
         } else if !visible && playing {
@@ -459,7 +572,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // 计时器每响一次：青柠起始页的雪 → 每个窗口里的雪花走一帧；视频雪 → 看视频有没有新的一帧
     func tick() {
+        if style == "lime" {
+            for w in windows { (w.contentView as? LimeSnowView)?.step() }
+            return
+        }
         let t = output.itemTime(forHostTime: CACurrentMediaTime())
         guard output.hasNewPixelBuffer(forItemTime: t),
               let buffer = output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) else { return }
