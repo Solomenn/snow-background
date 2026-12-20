@@ -12,54 +12,64 @@ canvas{display:block;width:100vw;height:100vh}
 <body>
 <canvas id="c"></canvas>
 <script>
-// 参数全部来自 Snow Evening 壁纸的 scene.json 和 particles/presets/*.json
-const W = 2560, H = 1440;                 // scene.json 的 orthogonalprojection
-const CAM = (H / 2) / Math.tan(25 * Math.PI / 180); // 透视层的相机距离（近似）
+// 参数来自 Snow Evening 壁纸的 scene.json 和 particles/presets/*.json；
+// 运动规则对照开源实现 catsout/wallpaper-engine-kde-plugin 的粒子代码。
+const W = 2560, H = 1440;            // scene.json 的 orthogonalprojection
+const CAM_Z = 1000;                  // 透视层的相机在 z = 1000 处，看向 z = 0 平面
 const LAYERS = [
   { // scene.json id 114 "Snow perspective" → snowperspective.json
-    origin: [1284.51929 + 150, 707.27252 + 550], spread: [1, 0.03, 1], zPositive: true, perspective: true,
-    distMin: 10, distMax: 1000, rate: 25 * 2, max: 360 * 2,
+    origin: [1284.51929 + 150, 707.27252 + 550], dirs: [1, 0.03, 1], signZ: 1, perspective: true,
+    distMin: 10, distMax: 1000, rate: 25 * 2, max: 360,
     life: [8, 20], speed: 1.4, tint: 0.55686,
   },
   { // scene.json id 141 "Snow flat" → snowflat.json
-    origin: [1567.36365 + 0, 1376.91052 + 650], spread: [1, 0.03, 0], zPositive: false, perspective: false,
-    distMin: 10, distMax: 1200, rate: 15 * 2, max: 300 * 2,
+    origin: [1567.36365 + 0, 1376.91052 + 650], dirs: [1, 0.03, 0], signZ: 0, perspective: false,
+    distMin: 10, distMax: 1200, rate: 15 * 2, max: 300,
     life: [15 * 1.5, 23 * 1.5], speed: 1, tint: 1,
   },
 ];
-const SIZE = [2, 30], VEL_MIN = [-10, -50], VEL_MAX = [-37, -90];
-const OSC = { mask: [1, 0.5], scale: [20, 35], freq: [0.8, 1.0] };
-const FADE_IN = 0.1, FADE_OUT = 0.5;       // 生命周期的比例
-const PREWARM = 15;                        // starttime 15 秒
+const SIZE = [2, 30], VEL_A = [-10, -50], VEL_B = [-37, -90];
+const OSC = { scale: [20, 35], freq: [0.8, 1.0], phase: [0, 1 + 2 * Math.PI] };
+const FADE_IN = 0.1, FADE_OUT = 0.5;   // 生命周期的比例
+const PREWARM = 15;                    // starttime 15 秒
 
 const rnd = (a, b) => a + Math.random() * (b - a);
+const gauss = s => s > 0 ? s * Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()) : 0;
 const tex = new Image();
 tex.src = "data:image/png;base64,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";
 
 const layers = LAYERS.map(L => ({ L, ps: [], acc: 0 }));
+function osc() { return { a: rnd(OSC.scale[0], OSC.scale[1]), w: rnd(OSC.freq[0], OSC.freq[1]), ph: rnd(OSC.phase[0], OSC.phase[1]) }; }
 function spawn(st) {
   const L = st.L;
-  // sphererandom：随机方向 × 随机距离，再按 directions 压扁
-  let x, y, z, n;
-  do { x = rnd(-1, 1); y = rnd(-1, 1); z = rnd(-1, 1); n = Math.hypot(x, y, z); } while (n > 1 || n < 1e-3);
-  const d = rnd(L.distMin, L.distMax) / n;
-  x *= d * L.spread[0]; y *= d * L.spread[1]; z *= d * L.spread[2];
-  if (L.zPositive) z = Math.abs(z);
-  const c = rnd(0, 1);
+  // sphererandom：方向 = 各轴正态随机（标准差为 directions）再归一化；距离 = 在 min 和 max 间按立方根取
+  let u, v, w, n;
+  do { u = gauss(L.dirs[0]); v = gauss(L.dirs[1]); w = gauss(L.dirs[2]); n = Math.hypot(u, v, w); } while (n < 1e-9);
+  const r = L.distMin + Math.cbrt(Math.random()) * (L.distMax - L.distMin);
+  let x = u / n * r, y = v / n * r, z = w / n * r;
+  if (L.signZ) z = Math.abs(z) * L.signZ;
+  const c = Math.random(); // colorrandom：一个随机数同时插值三个通道
   st.ps.push({
     x: L.origin[0] + x, y: L.origin[1] + y, z,
-    vx: rnd(VEL_MAX[0], VEL_MIN[0]) * L.speed, vy: rnd(VEL_MAX[1], VEL_MIN[1]) * L.speed,
+    vx: rnd(VEL_A[0], VEL_B[0]) * L.speed, vy: rnd(VEL_A[1], VEL_B[1]) * L.speed,
     size: rnd(SIZE[0], SIZE[1]), life: rnd(L.life[0], L.life[1]), age: 0,
-    bright: (1 - c * (1 - 97 / 255)) * L.tint, // colorrandom：白 (255) 到 (95 98 100) 之间
-    oa: rnd(OSC.scale[0], OSC.scale[1]), of: rnd(OSC.freq[0], OSC.freq[1]), op: rnd(0, 1),
+    r: (255 + c * (95 - 255)) / 255 * L.tint, g: (255 + c * (98 - 255)) / 255 * L.tint, b: (255 + c * (100 - 255)) / 255 * L.tint,
+    ox: osc(), oy: osc(),
   });
 }
 function step(dt) {
   for (const st of layers) {
     st.acc += st.L.rate * dt;
-    while (st.acc >= 1) { st.acc -= 1; if (st.ps.length < st.L.max) spawn(st); }
-    for (const p of st.ps) { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; }
-    st.ps = st.ps.filter(p => p.age < p.life);
+    while (st.acc >= 1) {
+      st.acc -= 1;
+      const i = st.ps.findIndex(p => p.age >= p.life);
+      if (i >= 0) { st.ps.splice(i, 1); spawn(st); } else if (st.ps.length < st.L.max) spawn(st);
+    }
+    for (const p of st.ps) {
+      p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt;
+      // oscillateposition：x 和 y 各自摆动，位移 = 幅度 × cos(角速度 × 年龄 + 相位)，角速度单位是弧度每秒
+      for (const [o, k] of [[p.ox, 'x'], [p.oy, 'y']]) p[k] -= o.a * o.w * Math.sin(o.w * p.age + o.ph) * dt;
+    }
   }
 }
 for (let t = 0; t < PREWARM; t += 1 / 30) step(1 / 30);
@@ -74,26 +84,46 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
+// 贴图按颜色上色：先画到一张小画布上
+const tinted = new Map();
+function tintTex(r, g, b) {
+  const key = Math.round(r * 32) + ',' + Math.round(g * 32) + ',' + Math.round(b * 32);
+  let c = tinted.get(key);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d');
+    x.drawImage(tex, 0, 0);
+    x.globalCompositeOperation = 'multiply';
+    x.fillStyle = `rgb(${r * 255},${g * 255},${b * 255})`; x.fillRect(0, 0, 64, 64);
+    x.globalCompositeOperation = 'destination-in'; x.drawImage(tex, 0, 0);
+    tinted.set(key, c);
+  }
+  return c;
+}
+
 function draw() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
   ctx.globalCompositeOperation = 'lighter'; // 材质里的 blending: additive
   for (const st of layers) for (const p of st.ps) {
+    if (p.age >= p.life) continue;
     const f = p.age / p.life;
     let a = 1;
-    if (f < FADE_IN) a = f / FADE_IN;
-    else if (f > 1 - FADE_OUT) a = (1 - f) / FADE_OUT;
-    // oscillateposition：mask 1 0.5 0
-    const w = Math.sin((p.age * p.of + p.op) * 2 * Math.PI) * p.oa;
-    let x = p.x + w * OSC.mask[0], y = p.y + w * OSC.mask[1], s = p.size;
+    if (f <= FADE_IN) a = f / FADE_IN;
+    else if (f > FADE_OUT) a = 1 - (f - FADE_OUT) / (1 - FADE_OUT);
+    let x = p.x, y = p.y, s = p.size;
     if (st.L.perspective) {
-      const m = CAM / Math.max(CAM - p.z, 60);
+      const d = CAM_Z - p.z;
+      if (d < 1) continue;               // 已经飞到相机后面
+      const m = CAM_Z / d;
       x = W / 2 + (x - W / 2) * m; y = H / 2 + (y - H / 2) * m; s *= m;
+      if (s * k > 4 * Math.max(cv.width, cv.height)) continue;
     }
-    ctx.globalAlpha = Math.max(0, Math.min(1, a * p.bright));
+    ctx.globalAlpha = Math.max(0, Math.min(1, a));
     const sx = ox + x * k, sy = oy + (H - y) * k, ss = s * k; // 场景 y 轴朝上，画布 y 轴朝下
-    ctx.drawImage(tex, sx - ss / 2, sy - ss / 2, ss, ss);
+    ctx.drawImage(tintTex(p.r, p.g, p.b), sx - ss / 2, sy - ss / 2, ss, ss);
   }
+  ctx.globalCompositeOperation = 'source-over';
 }
 let last = performance.now(), running = true;
 window.__step = (n) => { running = false; for (let i = 0; i < n; i++) step(1 / 60); draw(); };
