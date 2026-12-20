@@ -51,6 +51,7 @@ jobs:
           PID=$!
           sleep 15
           top -l 3 -s 5 -stats pid,command,cpu | grep -E "Snow|WindowServer" > shots/cpu.txt
+          sample $PID 5 -file shots/sample.txt || true
           for i in 1 2 3 4 5 6; do screencapture -x shots/default-frame$i.png; sleep 0.4; done
           kill $PID || true; sleep 2
           # 2. Bing 还能用
