@@ -31,5 +31,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view app >/dev/null 2>&1 || gh release create app --title "雪花 App" --notes "下载 Snow.zip，解压后把 Snow.app 拖进"应用程序"文件夹。" --target main
-          gh release upload app Snow.zip shots/* --clobber
+          gh release view app >/dev/null 2>&1 || gh release create app --title "Snow app" --notes "Snow.zip" --target main
+          ls -la Snow.zip shots
+          for f in Snow.zip shots/*; do gh release upload app "$f" --clobber || echo "upload failed: $f"; done
