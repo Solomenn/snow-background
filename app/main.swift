@@ -63,6 +63,38 @@ final class MetalSnowView: MTKView {
     }
 }
 
+// 省 CPU 的视图：视频直接交给系统的播放图层（AVPlayerLayer）去播，"黑变透明"写成图层上的滤镜，
+// 系统合成画面时顺手做掉，App 自己每帧什么都不用干
+final class LayerSnowView: NSView {
+    let playerLayer: AVPlayerLayer
+    init(frame: NSRect, player: AVPlayer, gain: Double) {
+        playerLayer = AVPlayerLayer(player: player)
+        super.init(frame: frame)
+        wantsLayer = true
+        layerUsesCoreImageFilters = true
+        layer?.isOpaque = false
+        playerLayer.videoGravity = .resizeAspectFill
+        playerLayer.frame = bounds
+        playerLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        layer?.addSublayer(playerLayer)
+        setGain(gain)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    // 滤镜：颜色固定为白色，不透明度 = 视频亮度（R 通道）× gain，超过 1 按 1 算
+    func setGain(_ gain: Double) {
+        let m = CIFilter(name: "CIColorMatrix")!
+        m.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputRVector")
+        m.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputGVector")
+        m.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputBVector")
+        m.setValue(CIVector(x: CGFloat(gain), y: 0, z: 0, w: 0), forKey: "inputAVector")
+        m.setValue(CIVector(x: 1, y: 1, z: 1, w: 0), forKey: "inputBiasVector")
+        let c = CIFilter(name: "CIColorClamp")!
+        c.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputMinComponents")
+        c.setValue(CIVector(x: 1, y: 1, z: 1, w: 1), forKey: "inputMaxComponents")
+        playerLayer.filters = [m, c]
+    }
+}
+
 // 没有 Metal 显卡时的备用视图：把雪画成一张图片放进图层
 final class ImageSnowView: NSView {
     let ci = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
@@ -90,6 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var timer: Timer?
     var statusItem: NSStatusItem!
     let device = MTLCreateSystemDefaultDevice()
+    // 测试用：环境变量 SNOW_RENDER=layer 时用省 CPU 的 LayerSnowView
+    let layerMode = ProcessInfo.processInfo.environment["SNOW_RENDER"] == "layer"
     var lastBuffer: CVPixelBuffer?
     // 两个设置都存在 UserDefaults（com.solomenn.snow）里，下次打开 App 还是上次的值
     //   brightness：亮度倍数，没存过时 = 2
@@ -179,8 +213,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 只在测试时用：SNOW_TEST=library → 启动时把 Bing 最近 15 天的 4K 壁纸下载进壁纸库
         if env["SNOW_TEST"] == "library" { wall.downloadBingRecent { _ in } }
         // 每秒 60 次检查：视频有新的一帧，就把它变成雪，交给每个窗口去画
-        timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(timer!, forMode: .common)
+        if !layerMode {
+            timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
+            RunLoop.main.add(timer!, forMode: .common)
+        }
     }
 
     // 每次点开菜单前，按现在的设置重新画"壁纸"子菜单（打勾的来源、文件夹名、Bing 今天的图片说明）
@@ -294,6 +330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         gain = sender.doubleValue
         UserDefaults.standard.set(gain, forKey: "brightness")
         if let b = lastBuffer { show(snowImage(from: b, gain: gain)) }
+        for w in windows { (w.contentView as? LayerSnowView)?.setGain(gain) }
     }
 
     // 点"显示在所有窗口前面"时调用：在"只在桌面背景上"和"所有窗口前面"之间切换，存起来，马上改所有窗口的层级
@@ -329,7 +366,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             applyLevel(w)
             w.isReleasedWhenClosed = false
             let frame = NSRect(origin: .zero, size: screen.frame.size)
-            if let device = device {
+            if layerMode {
+                w.contentView = LayerSnowView(frame: frame, player: player, gain: gain)
+            } else if let device = device {
                 w.contentView = MetalSnowView(frame: frame, device: device)
             } else {
                 w.contentView = ImageSnowView(frame: frame)
