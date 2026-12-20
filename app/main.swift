@@ -159,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         player.actionAtItemEnd = .none
         NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             self?.player.seek(to: .zero)
-            self?.player.play()
+            if self?.playing == true { self?.player.play() }
         }
 
         makeWindows()
@@ -177,6 +177,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         player.play()
+        // 雪窗口被别的窗口完全挡住（比如窗口铺满了屏幕）→ 暂停播放、停掉每秒 48 次的检查；露出来一点 → 接着播
+        NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.updatePlayback()
+        }
         // 只在测试时用：环境变量 SNOW_OPEN_MENU=1 时，启动 2 秒后自动点开菜单栏的雪花菜单，方便截图
         let env = ProcessInfo.processInfo.environment
         if env["SNOW_OPEN_MENU"] == "1" {
@@ -194,8 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 只在测试时用：SNOW_TEST=library → 启动时把 Bing 最近 15 天的 4K 壁纸下载进壁纸库
         if env["SNOW_TEST"] == "library" { wall.downloadBingRecent { _ in } }
         // 每秒 48 次检查（视频每秒 24 帧，每帧检查两次）：视频有新的一帧，就把它变成雪，交给每个窗口去画
-        timer = Timer(timeInterval: 1.0 / 48.0, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(timer!, forMode: .common)
+        startTimer()
     }
 
     // 每次点开菜单前，按现在的设置重新画"壁纸"子菜单（打勾的来源、文件夹名、Bing 今天的图片说明）
@@ -395,6 +398,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             w.setFrame(screen.frame, display: true)
             w.orderFrontRegardless()
             return w
+        }
+    }
+
+    // playing：现在是不是在播，默认 true；有哪块屏幕上的雪窗口露出来 → true，全都被挡住 → false
+    var playing = true
+    func startTimer() {
+        timer?.invalidate()
+        timer = Timer(timeInterval: 1.0 / 48.0, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer!, forMode: .common)
+    }
+    // 看每个雪窗口有没有露出来（macOS 给的 occlusionState 里有 .visible 就是露出来了），决定播还是停
+    func updatePlayback() {
+        let visible = windows.contains { $0.occlusionState.contains(.visible) }
+        if visible && !playing {
+            playing = true
+            player.play()
+            startTimer()
+            print("雪露出来了：接着播")
+        } else if !visible && playing {
+            playing = false
+            player.pause()
+            timer?.invalidate()
+            timer = nil
+            print("雪全被挡住了：暂停")
         }
     }
 

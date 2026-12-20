@@ -54,6 +54,33 @@ jobs:
           sample $PID 5 -file shots/sample.txt || true
           for i in 1 2 3 4 5 6; do screencapture -x shots/default-frame$i.png; sleep 0.4; done
           kill $PID || true; sleep 2
+          # 1b. 开一个盖满整个屏幕的不透明窗口挡住雪，10 秒后量 CPU，再关掉它
+          cat > cover.swift <<'SWIFT'
+          import AppKit
+          let app = NSApplication.shared
+          app.setActivationPolicy(.regular)
+          let s = NSScreen.main!.frame
+          let w = NSWindow(contentRect: s, styleMask: .borderless, backing: .buffered, defer: false)
+          w.backgroundColor = .gray
+          w.isOpaque = true
+          w.level = .normal
+          w.makeKeyAndOrderFront(nil)
+          app.activate(ignoringOtherApps: true)
+          app.run()
+          SWIFT
+          swiftc cover.swift -o cover
+          $APP > shots/covered-log.txt 2>&1 &
+          PID=$!
+          sleep 6
+          ./cover &
+          CPID=$!
+          sleep 10
+          top -l 3 -s 5 -stats pid,command,cpu | grep -E "Snow|WindowServer" > shots/cpu-covered.txt
+          screencapture -x shots/covered.png
+          kill $CPID || true
+          sleep 4
+          top -l 2 -s 3 -stats pid,command,cpu | grep -E "Snow|WindowServer" > shots/cpu-uncovered.txt
+          kill $PID || true; sleep 2
           # 2. Bing 还能用
           defaults write $D wallSource bing
           run bing
