@@ -1,24 +1,30 @@
-// 雪花 — 一个透明、鼠标可以点穿的全屏窗口，放在桌面壁纸上面、桌面图标和所有窗口后面，循环播放 snow.mp4 里的雪。
+// 雪花 — 一个透明、鼠标可以点穿的全屏窗口，循环播放 snow.mp4 里的雪。
+// 默认放在桌面壁纸上面、桌面图标和所有窗口后面；菜单栏雪花图标里可以改成"显示在所有窗口前面"，也可以调雪的亮度。
 //
 // snow.mp4 是黑底灰白雪的视频。每一帧这样变成"透明底的雪"：
-//   视频里一个像素的亮度 v（0 到 1）→ 这个像素的不透明度 = v，颜色 = 白色。
-//   黑色（v = 0）完全透明，雪越亮越不透明；叠到后面的背景上，效果是 v + 背景 × (1 − v)。
+//   视频里一个像素的亮度 v（0 到 1）→ 这个像素的不透明度 a = min(1, v × 亮度倍数)，颜色 = 白色。
+//   黑色（v = 0）完全透明，雪越亮越不透明；叠到后面的背景上，效果是 a + 背景 × (1 − a)。
+//   亮度倍数在菜单栏的滑块里调，范围 1 到 5，默认 2。
 import AppKit
 import AVFoundation
 import CoreImage
 import MetalKit
 
-// 把一帧视频变成透明底的白色雪：颜色固定为白色，不透明度取视频的亮度（R 通道，视频是灰色，R = G = B）
-func snowImage(from buffer: CVPixelBuffer) -> CIImage {
+// 把一帧视频变成透明底的白色雪：颜色固定为白色，不透明度 = 视频的亮度（R 通道，视频是灰色，R = G = B）× gain，超过 1 的按 1 算
+func snowImage(from buffer: CVPixelBuffer, gain: Double) -> CIImage {
     let src = CIImage(cvPixelBuffer: buffer, options: [.colorSpace: NSNull()])
     let m = CIFilter(name: "CIColorMatrix")!
     m.setValue(src, forKey: kCIInputImageKey)
     m.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputRVector")
     m.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputGVector")
     m.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputBVector")
-    m.setValue(CIVector(x: 1, y: 0, z: 0, w: 0), forKey: "inputAVector")
+    m.setValue(CIVector(x: CGFloat(gain), y: 0, z: 0, w: 0), forKey: "inputAVector")
     m.setValue(CIVector(x: 1, y: 1, z: 1, w: 0), forKey: "inputBiasVector")
-    return m.outputImage!
+    let c = CIFilter(name: "CIColorClamp")!
+    c.setValue(m.outputImage!, forKey: kCIInputImageKey)
+    c.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputMinComponents")
+    c.setValue(CIVector(x: 1, y: 1, z: 1, w: 1), forKey: "inputMaxComponents")
+    return c.outputImage!
 }
 
 // 把视频按"铺满屏幕、多出来的部分裁掉"的方式放大到 size 大小
@@ -84,12 +90,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var timer: Timer?
     var statusItem: NSStatusItem!
     let device = MTLCreateSystemDefaultDevice()
+    var lastBuffer: CVPixelBuffer?
+    // 两个设置都存在 UserDefaults（com.solomenn.snow）里，下次打开 App 还是上次的值
+    //   brightness：亮度倍数，没存过时 = 2
+    //   onTop：是否显示在所有窗口前面，没存过时 = false（只在桌面背景上）
+    var gain: Double = UserDefaults.standard.object(forKey: "brightness") as? Double ?? 2.0
+    var onTop: Bool = UserDefaults.standard.bool(forKey: "onTop")
+    var topItem: NSMenuItem!
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        // 菜单栏上一个雪花图标，点开只有"退出"
+        // 菜单栏上一个雪花图标，点开是：亮度滑块（左边小太阳 = 淡，右边大太阳 = 亮）、"显示在所有窗口前面"开关、"退出"
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "snowflake", accessibilityDescription: "雪花")
         let menu = NSMenu()
+        let row = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 30))
+        let lo = NSImageView(frame: NSRect(x: 14, y: 7, width: 16, height: 16))
+        lo.image = NSImage(systemSymbolName: "sun.min", accessibilityDescription: "淡")
+        let hi = NSImageView(frame: NSRect(x: 210, y: 7, width: 16, height: 16))
+        hi.image = NSImage(systemSymbolName: "sun.max", accessibilityDescription: "亮")
+        let slider = NSSlider(value: gain, minValue: 1, maxValue: 5, target: self, action: #selector(brightnessChanged(_:)))
+        slider.frame = NSRect(x: 36, y: 5, width: 168, height: 20)
+        slider.isContinuous = true
+        [lo, slider, hi].forEach { row.addSubview($0) }
+        let sliderItem = NSMenuItem()
+        sliderItem.view = row
+        menu.addItem(sliderItem)
+        menu.addItem(.separator())
+        topItem = NSMenuItem(title: "显示在所有窗口前面", action: #selector(toggleOnTop(_:)), keyEquivalent: "")
+        topItem.target = self
+        topItem.state = onTop ? .on : .off
+        menu.addItem(topItem)
+        menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
 
@@ -116,12 +147,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         player.play()
+        // 只在测试时用：环境变量 SNOW_OPEN_MENU=1 时，启动 2 秒后自动点开菜单栏的雪花菜单，方便截图
+        if ProcessInfo.processInfo.environment["SNOW_OPEN_MENU"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.statusItem.button?.performClick(nil) }
+        }
         // 每秒 60 次检查：视频有新的一帧，就把它变成雪，交给每个窗口去画
         timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer!, forMode: .common)
     }
 
-    // 每块屏幕开一个窗口：无边框、透明、鼠标点穿，层级 = 桌面壁纸那一层 + 1（在壁纸上面，在桌面图标和所有窗口下面），所有桌面空间都显示
+    // 拖动亮度滑块时调用：记下新的亮度倍数，存起来，并马上用最近一帧重画
+    @objc func brightnessChanged(_ sender: NSSlider) {
+        gain = sender.doubleValue
+        UserDefaults.standard.set(gain, forKey: "brightness")
+        if let b = lastBuffer { show(snowImage(from: b, gain: gain)) }
+    }
+
+    // 点"显示在所有窗口前面"时调用：在"只在桌面背景上"和"所有窗口前面"之间切换，存起来，马上改所有窗口的层级
+    @objc func toggleOnTop(_ sender: NSMenuItem) {
+        onTop.toggle()
+        UserDefaults.standard.set(onTop, forKey: "onTop")
+        topItem.state = onTop ? .on : .off
+        windows.forEach(applyLevel)
+    }
+
+    // 窗口放在哪一层：
+    //   onTop = false → 桌面壁纸那一层 + 1：在壁纸上面，在桌面图标和所有窗口下面
+    //   onTop = true  → 菜单栏那一层：在普通窗口和全屏 App 上面
+    func applyLevel(_ w: NSWindow) {
+        if onTop {
+            w.level = .statusBar
+            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        } else {
+            applyLevel(w)
+        }
+        w.orderFrontRegardless()
+    }
+
+    // 每块屏幕开一个窗口：无边框、透明、鼠标点穿，层级按 onTop 决定，所有桌面空间都显示
     func makeWindows() {
         windows.forEach { $0.orderOut(nil) }
         windows = NSScreen.screens.map { screen in
@@ -130,8 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.backgroundColor = .clear
             w.hasShadow = false
             w.ignoresMouseEvents = true
-            w.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
-            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            applyLevel(w)
             w.isReleasedWhenClosed = false
             let frame = NSRect(origin: .zero, size: screen.frame.size)
             if let device = device {
@@ -149,7 +211,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let t = output.itemTime(forHostTime: CACurrentMediaTime())
         guard output.hasNewPixelBuffer(forItemTime: t),
               let buffer = output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) else { return }
-        let snow = snowImage(from: buffer)
+        lastBuffer = buffer
+        show(snowImage(from: buffer, gain: gain))
+    }
+
+    // 把一帧雪交给每个窗口去画
+    func show(_ snow: CIImage) {
         for w in windows {
             if let v = w.contentView as? MetalSnowView { v.image = snow; v.needsDisplay = true }
             if let v = w.contentView as? ImageSnowView { v.image = snow }

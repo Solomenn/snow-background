@@ -28,13 +28,29 @@ jobs:
           "
           open -a Preview bg.png
           sleep 4
-          screencapture -x shots/before.png || true
-          app/build/Snow.app/Contents/MacOS/Snow > shots/log.txt 2>&1 &
+          APP=app/build/Snow.app/Contents/MacOS/Snow
+          # 跑一次：$1 = 截图文件名前缀；运行前用 defaults 写好设置
+          run() {
+            $APP > shots/$1-log.txt 2>&1 &
+            PID=$!
+            sleep 5
+            for i in 1 2 3 4 5 6; do screencapture -x shots/$1-frame$i.png; sleep 0.4; done
+            ps -o pid,%cpu,rss -p $PID > shots/$1-ps.txt || echo "App 已经退出" > shots/$1-ps.txt
+            kill $PID || true
+            sleep 1
+          }
+          defaults delete com.solomenn.snow 2>/dev/null || true
+          run default
+          defaults write com.solomenn.snow brightness -float 4
+          run bright
+          defaults write com.solomenn.snow brightness -float 2
+          defaults write com.solomenn.snow onTop -bool true
+          run ontop
+          defaults delete com.solomenn.snow 2>/dev/null || true
+          SNOW_OPEN_MENU=1 $APP > shots/menu-log.txt 2>&1 &
           PID=$!
-          sleep 5
-          for i in 1 2 3 4 5 6; do screencapture -x shots/frame$i.png; sleep 0.4; done
-          ps -o pid,%cpu,rss,command -p $PID > shots/ps.txt || echo "App 已经退出" > shots/ps.txt
-          system_profiler SPDisplaysDataType > shots/display.txt 2>&1 || true
+          sleep 4
+          screencapture -x shots/menu.png
           kill $PID || true
           ls -la shots
       - name: 发布到 Release（tag：app）
@@ -44,3 +60,7 @@ jobs:
           gh release view app >/dev/null 2>&1 || gh release create app --title "Snow app" --notes "Snow.zip" --target main
           ls -la Snow.zip shots
           for f in Snow.zip shots/*; do gh release upload app "$f" --clobber || echo "upload failed: $f"; done
+          # 删掉 Release 里这次没有生成的旧截图
+          gh release view app --json assets -q '.assets[].name' | while read a; do
+            [ "$a" = Snow.zip ] || [ -e "shots/$a" ] || gh release delete-asset app "$a" -y
+          done
