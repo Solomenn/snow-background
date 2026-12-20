@@ -4,6 +4,7 @@
 //   wallSource：壁纸从哪里来，默认 "off"
 //     "off"     → 不自动换，用你自己的壁纸
 //     "bing"    → 每天一张 Bing 壁纸（4K 原图）
+//     "unsplash" → 每天按关键词从 Unsplash 取一张（照 Game Life 横幅：要填自己的 Access Key），下载 3840 像素宽的版本
 //     "library" → 每天从壁纸库（~/Pictures/雪花壁纸库）按名字顺序换一张
 //     "folder"  → 每天从 wallFolder 这个文件夹按名字顺序换一张
 //   wallFolder：选的文件夹的完整路径，默认空
@@ -15,6 +16,10 @@
 //   wallApplied：上次按来源设好壁纸时的"来源|日期|挪了几张|文件夹"，和这次算出来的一样就不再设（同一天不重复取）
 //   wallAppliedPath：上次按来源设的是哪张；桌面上现在不是它（比如刚取消固定）→ 就算同一天也重新设
 //   wallOriginal：第一次自动换之前你自己的壁纸路径；选回"不自动换"时换回它
+//   unsplashKey：Unsplash 的 Access Key，默认空；unsplashQuery：关键词，默认 "landscape"，空 = 随便
+//   unsplashNonce：今天点过几次"换一张"（Unsplash 模式下每点一次 +1，就再取一张新的）
+//   unsplashCredit / unsplashLink：现在这张的摄影师名字和主页，菜单里显示
+//   wallError：最近一次取图失败的原因，显示在菜单最下面；取图成功就清空
 //
 // 例：选了"每天一张 Bing 壁纸"，12 月 20 日是北极光那张
 //   点"固定这张" → wallPinned = 北极光那张；21 日、22 日都还是北极光
@@ -30,6 +35,11 @@ final class Wallpaper {
     var current: String { d.string(forKey: "wallCurrent") ?? "" }
     // Bing 今天这张图的说明（地点、摄影师），显示在菜单里；没取到时是空
     var credit: String { d.string(forKey: "bingCredit") ?? "" }
+    var unsplashKey: String { d.string(forKey: "unsplashKey") ?? "" }
+    var query: String { d.string(forKey: "unsplashQuery") ?? "landscape" }
+    var unsplashCredit: String { d.string(forKey: "unsplashCredit") ?? "" }
+    var unsplashLink: String { d.string(forKey: "unsplashLink") ?? "https://unsplash.com" }
+    var error: String { d.string(forKey: "wallError") ?? "" }
     var onChange: (() -> Void)?
     private var busy = false
 
@@ -100,12 +110,16 @@ final class Wallpaper {
         onChange?()
     }
 
-    // "换一张"：文件夹 / 壁纸库 → 往后挪一张；Bing → 今天往前再取一天的图（Bing 最多给最近 8 天，第 8 次回到今天）
+    func setQuery(_ q: String) { d.set(q, forKey: "unsplashQuery"); d.removeObject(forKey: "wallApplied"); update(force: true) }
+    func setKey(_ k: String) { d.set(k, forKey: "unsplashKey"); d.removeObject(forKey: "wallApplied"); update(force: true) }
+
+    // "换一张"：文件夹 / 壁纸库 → 往后挪一张；Unsplash → 马上按关键词再取一张；Bing → 今天往前再取一天的图（Bing 最多给最近 8 天，第 8 次回到今天）
     // 固定着的时候点"换一张" → 先取消固定，再换
     func next() {
         if !pinned.isEmpty { d.removeObject(forKey: "wallPinned") }
         if source == "folder" || source == "library" { d.set(d.integer(forKey: "wallShift") + 1, forKey: "wallShift") }
         if source == "bing" { d.set(today(), forKey: "bingDate"); d.set((bingIdx + 1) % 8, forKey: "bingIdx") }
+        if source == "unsplash" { d.set(d.integer(forKey: "unsplashNonce") + 1, forKey: "unsplashNonce") }
         update(force: true)
     }
 
@@ -116,7 +130,7 @@ final class Wallpaper {
             if force || current != pinned { apply(URL(fileURLWithPath: pinned)) }
             return
         }
-        let key = [source, today(), String(d.integer(forKey: "wallShift")), String(bingIdx), folder].joined(separator: "|")
+        let key = [source, today(), String(d.integer(forKey: "wallShift")), String(bingIdx), folder, query, String(d.integer(forKey: "unsplashNonce"))].joined(separator: "|")
         if source == "off" || busy { return }
         let onDesk = current == (d.string(forKey: "wallAppliedPath") ?? "")
         if !force && onDesk && d.string(forKey: "wallApplied") == key { return }
@@ -130,6 +144,7 @@ final class Wallpaper {
             onChange?()
             return
         }
+        if source == "unsplash" { fetchUnsplash(key); return }
         // Bing：问今天（往前 bingIdx 天）是哪张图 → 下载 4K 版 → 设成壁纸
         busy = true
         bingList(idx: bingIdx, n: 1) { [weak self] list in
@@ -140,12 +155,65 @@ final class Wallpaper {
                 self.busy = false
                 guard ok else { return }
                 self.d.set(img.credit, forKey: "bingCredit")
+                self.d.removeObject(forKey: "wallError")
                 self.apply(file)
                 self.d.set(key, forKey: "wallApplied")
                 self.d.set(file.path, forKey: "wallAppliedPath")
                 self.onChange?()
             }
         }
+    }
+
+    // Unsplash：按关键词要一张随机的横图（和 Game Life 横幅同一个接口）→ 下载 3840 像素宽的 jpg → 设成壁纸
+    // 按 Unsplash 的使用规定，用了这张图要告诉它一声（请求 download_location），菜单里写出摄影师
+    // 出错时记下原因（和 Game Life 的说法一样）：401 Access Key 不对；403 这一小时问的次数用完了；404 没有这个关键词的图
+    func fetchUnsplash(_ key: String) {
+        guard !unsplashKey.isEmpty else { d.set("还没填 Unsplash Access Key", forKey: "wallError"); onChange?(); return }
+        busy = true
+        var url = "https://api.unsplash.com/photos/random?orientation=landscape&content_filter=high"
+        if !query.isEmpty { url += "&query=" + (query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "") }
+        var req = URLRequest(url: URL(string: url)!)
+        req.setValue("Client-ID \(unsplashKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("v1", forHTTPHeaderField: "Accept-Version")
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
+            guard let self = self else { return }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let fail: (String) -> Void = { why in
+                DispatchQueue.main.async { self.busy = false; self.d.set("取图失败：\(why)", forKey: "wallError"); self.onChange?() }
+            }
+            guard code == 200, let data = data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let id = j["id"] as? String, let urls = j["urls"] as? [String: Any], let raw = urls["raw"] as? String else {
+                fail(code == 401 ? "Access Key 不对" : code == 403 ? "这一小时问 Unsplash 的次数用完了，过一会儿再试"
+                     : code == 404 ? "Unsplash 上没有\"\(self.query)\"的图，换个关键词" : "连不上 Unsplash\(err.map { "（\($0.localizedDescription)）" } ?? "")")
+                return
+            }
+            let user = j["user"] as? [String: Any]
+            let name = user?["name"] as? String ?? ""
+            let link = (user?["links"] as? [String: Any])?["html"] as? String ?? "https://unsplash.com"
+            if let dl = (j["links"] as? [String: Any])?["download_location"] as? String, let du = URL(string: dl) {
+                var r = URLRequest(url: du); r.setValue("Client-ID \(self.unsplashKey)", forHTTPHeaderField: "Authorization")
+                URLSession.shared.dataTask(with: r).resume()
+            }
+            let file = self.dir.appendingPathComponent("unsplash-\(id).jpg")
+            let src = raw + (raw.contains("?") ? "&" : "?") + "w=3840&q=85&fm=jpg"
+            URLSession.shared.downloadTask(with: URL(string: src)!) { tmp, r2, _ in
+                if (r2 as? HTTPURLResponse)?.statusCode == 200, let tmp = tmp {
+                    try? FileManager.default.removeItem(at: file)
+                    try? FileManager.default.moveItem(at: tmp, to: file)
+                }
+                DispatchQueue.main.async {
+                    self.busy = false
+                    guard FileManager.default.fileExists(atPath: file.path) else { self.d.set("取图失败：图片下载不下来", forKey: "wallError"); self.onChange?(); return }
+                    self.d.set(name, forKey: "unsplashCredit")
+                    self.d.set(link, forKey: "unsplashLink")
+                    self.d.removeObject(forKey: "wallError")
+                    self.apply(file)
+                    self.d.set(key, forKey: "wallApplied")
+                    self.d.set(file.path, forKey: "wallAppliedPath")
+                    self.onChange?()
+                }
+            }.resume()
+        }.resume()
     }
 
     struct BingImage { let date: String; let base: String; let credit: String; let title: String }
@@ -195,6 +263,9 @@ final class Wallpaper {
         guard !current.isEmpty, FileManager.default.fileExists(atPath: current) else { return }
         let src = URL(fileURLWithPath: current)
         var name = src.lastPathComponent
+        if src.deletingLastPathComponent().path == dir.path, name.hasPrefix("unsplash-") {
+            name = safe("Unsplash \(today()) \(unsplashCredit)") + ".jpg"
+        }
         if src.deletingLastPathComponent().path == dir.path, name.hasPrefix("bing-") {
             let date = String(name.dropFirst(5).prefix(10))
             let title = credit.components(separatedBy: " (©").first ?? ""

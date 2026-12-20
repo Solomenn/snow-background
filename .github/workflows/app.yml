@@ -46,18 +46,22 @@ jobs:
             sleep 1
           }
           defaults delete $D 2>/dev/null || true
-          # CPU 对比：metal = 现在的做法；layer = 视频交给系统播放图层 + 图层滤镜
-          for mode in metal layer; do
-            SNOW_RENDER=$mode $APP > shots/cpu-$mode-log.txt 2>&1 &
-            PID=$!
-            sleep 15
-            top -l 3 -s 5 -stats pid,command,cpu | grep -E "Snow|WindowServer" > shots/cpu-$mode.txt
-            for i in 1 2 3 4 5 6; do screencapture -x shots/cpu-$mode-frame$i.png; sleep 0.4; done
-            kill $PID || true
-            sleep 2
-          done
-          # 什么都不跑时 WindowServer 的 CPU，当作基准
-          top -l 3 -s 5 -stats pid,command,cpu | grep -E "WindowServer" > shots/cpu-idle.txt
+          # 1. 雪 + CPU：跑 15 秒后用 top 取两次 5 秒的 CPU（App 和 WindowServer），再截 6 帧
+          $APP > shots/default-log.txt 2>&1 &
+          PID=$!
+          sleep 15
+          top -l 3 -s 5 -stats pid,command,cpu | grep -E "Snow|WindowServer" > shots/cpu.txt
+          for i in 1 2 3 4 5 6; do screencapture -x shots/default-frame$i.png; sleep 0.4; done
+          kill $PID || true; sleep 2
+          # 2. Bing 还能用
+          defaults write $D wallSource bing
+          run bing
+          # 3. 来源选 Unsplash、还没填 Key：弹出"壁纸"菜单截图
+          defaults write $D wallSource unsplash
+          SNOW_OPEN_MENU=wall $APP > shots/wallmenu-log.txt 2>&1 &
+          PID=$!; sleep 5; screencapture -x shots/wallmenu.png; kill $PID || true
+          echo "(end)" >> shots/wallmenu-log.txt
+          defaults delete $D 2>/dev/null || true
           cp ~/Library/Logs/DiagnosticReports/Snow* shots/ 2>/dev/null || true
           ls -la shots
       - name: 发布到 Release（tag：app）

@@ -49,7 +49,21 @@ final class MetalSnowView: MTKView {
         clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         isPaused = true
         enableSetNeedsDisplay = true
+        autoResizeDrawable = false
         layer?.isOpaque = false
+    }
+    // 画布按视频本身的大小算，不按屏幕的实际像素：
+    //   画布刚好让 1920×1200 的视频"铺满、多出来的裁掉"时一个视频像素对一个画布像素，系统再把画布拉伸到整个窗口
+    //   例：窗口 1512×982 点、Retina 每点 2 像素 → 屏幕上是 3024×1964 像素；
+    //       视频铺满要放大 max(1512÷1920, 982÷1200) = 0.818 倍 → 画布 = 1512÷0.818 × 982÷0.818 ≈ 1848×1200，只有屏幕像素的 37%
+    //   窗口比视频小时（例：1024×768 的屏幕）就按屏幕的实际像素画，不会更大
+    override func layout() {
+        super.layout()
+        let b = bounds.size
+        guard b.width > 0, b.height > 0 else { return }
+        let toVideo = 1 / max(b.width / 1920, b.height / 1200)
+        let s = min(toVideo, window?.backingScaleFactor ?? 2)
+        drawableSize = CGSize(width: (b.width * s).rounded(), height: (b.height * s).rounded())
     }
     required init(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
@@ -60,38 +74,6 @@ final class MetalSnowView: MTKView {
                   bounds: CGRect(origin: .zero, size: size), colorSpace: CGColorSpaceCreateDeviceRGB())
         cb.present(drawable)
         cb.commit()
-    }
-}
-
-// 省 CPU 的视图：视频直接交给系统的播放图层（AVPlayerLayer）去播，"黑变透明"写成图层上的滤镜，
-// 系统合成画面时顺手做掉，App 自己每帧什么都不用干
-final class LayerSnowView: NSView {
-    let playerLayer: AVPlayerLayer
-    init(frame: NSRect, player: AVPlayer, gain: Double) {
-        playerLayer = AVPlayerLayer(player: player)
-        super.init(frame: frame)
-        wantsLayer = true
-        layerUsesCoreImageFilters = true
-        layer?.isOpaque = false
-        playerLayer.videoGravity = .resizeAspectFill
-        playerLayer.frame = bounds
-        playerLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        layer?.addSublayer(playerLayer)
-        setGain(gain)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    // 滤镜：颜色固定为白色，不透明度 = 视频亮度（R 通道）× gain，超过 1 按 1 算
-    func setGain(_ gain: Double) {
-        let m = CIFilter(name: "CIColorMatrix")!
-        m.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputRVector")
-        m.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputGVector")
-        m.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputBVector")
-        m.setValue(CIVector(x: CGFloat(gain), y: 0, z: 0, w: 0), forKey: "inputAVector")
-        m.setValue(CIVector(x: 1, y: 1, z: 1, w: 0), forKey: "inputBiasVector")
-        let c = CIFilter(name: "CIColorClamp")!
-        c.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputMinComponents")
-        c.setValue(CIVector(x: 1, y: 1, z: 1, w: 1), forKey: "inputMaxComponents")
-        playerLayer.filters = [m, c]
     }
 }
 
@@ -122,8 +104,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var timer: Timer?
     var statusItem: NSStatusItem!
     let device = MTLCreateSystemDefaultDevice()
-    // 测试用：环境变量 SNOW_RENDER=layer 时用省 CPU 的 LayerSnowView
-    let layerMode = ProcessInfo.processInfo.environment["SNOW_RENDER"] == "layer"
     var lastBuffer: CVPixelBuffer?
     // 两个设置都存在 UserDefaults（com.solomenn.snow）里，下次打开 App 还是上次的值
     //   brightness：亮度倍数，没存过时 = 2
@@ -212,11 +192,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // 只在测试时用：SNOW_TEST=library → 启动时把 Bing 最近 15 天的 4K 壁纸下载进壁纸库
         if env["SNOW_TEST"] == "library" { wall.downloadBingRecent { _ in } }
-        // 每秒 60 次检查：视频有新的一帧，就把它变成雪，交给每个窗口去画
-        if !layerMode {
-            timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
-            RunLoop.main.add(timer!, forMode: .common)
-        }
+        // 每秒 48 次检查（视频每秒 24 帧，每帧检查两次）：视频有新的一帧，就把它变成雪，交给每个窗口去画
+        timer = Timer(timeInterval: 1.0 / 48.0, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer!, forMode: .common)
     }
 
     // 每次点开菜单前，按现在的设置重新画"壁纸"子菜单（打勾的来源、文件夹名、Bing 今天的图片说明）
@@ -230,7 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     //   Bing 模式下最后一行灰字：今天这张图的说明
     func refreshWallMenu() {
         wallMenu.removeAllItems()
-        for (key, title) in [("off", "不自动换（用我自己的壁纸）"), ("bing", "每天一张 Bing 壁纸"), ("library", "每天从壁纸库换一张"), ("folder", "每天从文件夹换一张")] {
+        for (key, title) in [("off", "不自动换（用我自己的壁纸）"), ("bing", "每天一张 Bing 壁纸"), ("unsplash", "每天一张 Unsplash 图片（按关键词）"), ("library", "每天从壁纸库换一张"), ("folder", "每天从文件夹换一张")] {
             let it = NSMenuItem(title: title, action: #selector(pickWallSource(_:)), keyEquivalent: "")
             it.target = self
             it.representedObject = key
@@ -245,6 +223,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let next = NSMenuItem(title: "换一张", action: wall.source == "off" ? nil : #selector(nextWall), keyEquivalent: "")
         next.target = self
         wallMenu.addItem(next)
+        if wall.source == "unsplash" {
+            let q = NSMenuItem(title: "关键词…（\(wall.query.isEmpty ? "随便" : wall.query)）", action: #selector(askQuery), keyEquivalent: "")
+            q.target = self
+            wallMenu.addItem(q)
+            let k = NSMenuItem(title: "Unsplash Access Key…（\(wall.unsplashKey.isEmpty ? "未填" : "已填")）", action: #selector(askKey), keyEquivalent: "")
+            k.target = self
+            wallMenu.addItem(k)
+        }
         let name = wall.folder.isEmpty ? "" : "（\((wall.folder as NSString).lastPathComponent)）"
         let pick = NSMenuItem(title: "选择文件夹…" + name, action: #selector(chooseWallFolder), keyEquivalent: "")
         pick.target = self
@@ -253,12 +239,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let libItem = NSMenuItem(title: "壁纸库", action: nil, keyEquivalent: "")
         libItem.submenu = libraryMenu()
         wallMenu.addItem(libItem)
-        if wall.source == "bing" && !wall.credit.isEmpty && wall.pinned.isEmpty {
-            wallMenu.addItem(.separator())
-            let c = NSMenuItem(title: wall.credit, action: nil, keyEquivalent: "")
-            c.isEnabled = false
-            wallMenu.addItem(c)
+        // 最后几行灰字：Bing → 今天这张图的说明；Unsplash → 摄影师（点它打开摄影师主页）；取图出错 → 为什么
+        var notes: [NSMenuItem] = []
+        if wall.pinned.isEmpty && wall.source == "bing" && !wall.credit.isEmpty {
+            let c = NSMenuItem(title: wall.credit, action: nil, keyEquivalent: ""); c.isEnabled = false; notes.append(c)
         }
+        if wall.pinned.isEmpty && wall.source == "unsplash" && !wall.unsplashCredit.isEmpty {
+            let c = NSMenuItem(title: "摄影师：\(wall.unsplashCredit) / Unsplash", action: #selector(openPhotographer), keyEquivalent: "")
+            c.target = self; notes.append(c)
+        }
+        if !wall.error.isEmpty && wall.source != "off" {
+            let c = NSMenuItem(title: wall.error, action: nil, keyEquivalent: ""); c.isEnabled = false; notes.append(c)
+        }
+        if !notes.isEmpty { wallMenu.addItem(.separator()); notes.forEach { wallMenu.addItem($0) } }
     }
 
     // "壁纸库"子菜单：最上面三行是"收藏当前壁纸""下载 Bing 最近 15 天的 4K 壁纸""在访达中显示"（图多时也一直看得到），
@@ -289,6 +282,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return m
     }
 
+    // 弹出一个输入框：title 标题，info 说明，value 原来的值；点"好"返回输入的字，点"取消"返回 nil
+    func ask(_ title: String, _ info: String, _ value: String) -> String? {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = info
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        f.stringValue = value
+        a.accessoryView = f
+        a.addButton(withTitle: "好")
+        a.addButton(withTitle: "取消")
+        NSApp.activate(ignoringOtherApps: true)
+        a.window.initialFirstResponder = f
+        return a.runModal() == .alertFirstButtonReturn ? f.stringValue.trimmingCharacters(in: .whitespaces) : nil
+    }
+    @objc func askQuery() {
+        if let v = ask("Unsplash 关键词", "用英文关键词效果最好，比如 landscape、mountain、ocean、forest、snow mountain；留空表示随便", wall.query) { wall.setQuery(v) }
+        refreshWallMenu()
+    }
+    @objc func askKey() {
+        if let v = ask("Unsplash Access Key", "在 unsplash.com/developers 里你的应用页面上的 Access Key；Secret key 用不上", wall.unsplashKey) { wall.setKey(v) }
+        refreshWallMenu()
+    }
+    @objc func openPhotographer() {
+        if let u = URL(string: wall.unsplashLink) { NSWorkspace.shared.open(u) }
+    }
+
     @objc func togglePin() {
         if wall.pinned.isEmpty { wall.pin(wall.current) } else { wall.unpin() }
         refreshWallMenu()
@@ -305,6 +324,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let s = sender.representedObject as? String ?? "off"
         // 选"每天从文件夹换一张"但还没选过文件夹 → 先弹出选文件夹的窗口
         if s == "folder" && wall.folder.isEmpty { chooseWallFolder(); if wall.folder.isEmpty { return } }
+        // 选 Unsplash 但还没填 Access Key → 先弹出填 Key 的框
+        if s == "unsplash" && wall.unsplashKey.isEmpty { askKey(); if wall.unsplashKey.isEmpty { return } }
         wall.setSource(s)
         refreshWallMenu()
     }
@@ -330,7 +351,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         gain = sender.doubleValue
         UserDefaults.standard.set(gain, forKey: "brightness")
         if let b = lastBuffer { show(snowImage(from: b, gain: gain)) }
-        for w in windows { (w.contentView as? LayerSnowView)?.setGain(gain) }
     }
 
     // 点"显示在所有窗口前面"时调用：在"只在桌面背景上"和"所有窗口前面"之间切换，存起来，马上改所有窗口的层级
@@ -366,9 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             applyLevel(w)
             w.isReleasedWhenClosed = false
             let frame = NSRect(origin: .zero, size: screen.frame.size)
-            if layerMode {
-                w.contentView = LayerSnowView(frame: frame, player: player, gain: gain)
-            } else if let device = device {
+            if let device = device {
                 w.contentView = MetalSnowView(frame: frame, device: device)
             } else {
                 w.contentView = ImageSnowView(frame: frame)
