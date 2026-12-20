@@ -149,7 +149,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let url = Bundle.main.url(forResource: "snow", withExtension: "mp4")!
         let item = AVPlayerItem(url: url)
         output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            // 要视频解码出来的原样格式（YUV 4:2:0），不让系统每帧再转成 BGRA；转亮度的事在 snowImage 里用显卡做
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
             kCVPixelBufferMetalCompatibilityKey as String: true,
         ])
         item.add(output)
