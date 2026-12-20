@@ -96,7 +96,8 @@ final class GalleryWindow: NSWindowController {
         label.frame = NSRect(x: 0, y: GalleryWindow.imgH + 6, width: frame.width - 64, height: 44)
         label.font = .systemFont(ofSize: 12)
         label.maximumNumberOfLines = 2
-        label.lineBreakMode = .byTruncatingTail
+        label.lineBreakMode = .byWordWrapping
+        label.cell?.truncatesLastVisibleLine = true   // 两行放不下时，第二行末尾用"…"收尾
         label.toolTip = item.credit
         v.addSubview(label)
         let dl = iconButton(have ? "checkmark.circle.fill" : "arrow.down.circle", have ? "已在壁纸库里" : "下载 4K 原图到壁纸库", n, #selector(download(_:)))
