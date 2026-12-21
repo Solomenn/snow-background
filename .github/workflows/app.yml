@@ -166,6 +166,28 @@ jobs:
           screencapture -x shots/dual-1.png shots/dual-2.png || true
           sleep 0.4
           screencapture -x shots/dual-1b.png shots/dual-2b.png || true
+          # 2c. 故意把第二块屏幕的壁纸换成一张纯红图（模拟 macOS 给新屏幕用了别的壁纸），等 35 秒，看 App 有没有把它改回来
+          cat > setred.swift <<'SWIFT'
+          import AppKit
+          let img = NSImage(size: NSSize(width: 64, height: 64)); img.lockFocus(); NSColor.red.setFill(); NSRect(x: 0, y: 0, width: 64, height: 64).fill(); img.unlockFocus()
+          let url = URL(fileURLWithPath: "/tmp/red.png")
+          try! NSBitmapImageRep(data: img.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: url)
+          let s = NSScreen.screens[1]
+          try! NSWorkspace.shared.setDesktopImageURL(url, for: s, options: [:])
+          for x in NSScreen.screens { print("屏幕「\(x.localizedName)」位置 \(x.frame)") }
+          print("第二块屏幕「\(s.localizedName)」的壁纸 → \(NSWorkspace.shared.desktopImageURL(for: s)!.path)")
+          SWIFT
+          swift setred.swift > shots/dual-red.txt 2>&1 || true
+          sleep 3
+          screencapture -x shots/dual-red-1.png shots/dual-red-2.png || true
+          sleep 35
+          screencapture -x shots/dual-fixed-1.png shots/dual-fixed-2.png || true
+          # 2d. 在第二块屏幕的桌面空白处双击（第二块屏幕在第一块右边，x = 1920 + 960）→ 截图，看两块屏幕的图标是不是都被盖住
+          ./dclick 2880 400 >> shots/dual-log.txt || true
+          sleep 3
+          screencapture -x shots/dual-cover-1.png shots/dual-cover-2.png || true
+          ./dclick 2880 400 >> shots/dual-log.txt || true
+          sleep 2
           kill $VPID || true; sleep 2
           kill $PID || true; echo "(end)" >> shots/dual-log.txt; sleep 2
           # 3. "Bing 每日壁纸"窗口：打开、等缩略图，截图；然后下载第 2 张、把第 3 张设为壁纸，再截图，列出壁纸库
