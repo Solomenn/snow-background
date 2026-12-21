@@ -282,7 +282,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             if self?.covering == true { self?.toggleCover() }   // 屏幕变了：先把盖住的那一层拿掉，图标露出来
             self?.makeWindows()
+            // 新接的屏幕要等 macOS 准备好才能设壁纸：1 秒后检查一次，3 秒后再检查一次
+            for s in [1.0, 3.0] { DispatchQueue.main.asyncAfter(deadline: .now() + s) { self?.syncWallpaper() } }
         }
+        // 切换桌面空间时（开了"显示器具有单独的空间"后，每个空间的壁纸是分开记的）也检查一次
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.syncWallpaper()
+        }
+        // 每 30 秒再检查一次，防止漏掉
+        let syncTimer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in self?.syncWallpaper() }
+        RunLoop.main.add(syncTimer, forMode: .common)
 
         if style == "video" { player.play() }
         // 用户在别的程序上双击鼠标左键（第二下松开时）→ 看是不是双击了桌面空白处
@@ -610,6 +619,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             refreshCover()
         }
         windows.forEach { applyLevel($0); $0.orderFrontRegardless() }
+    }
+
+    // 每块屏幕的壁纸不是该显示的那张 → 补设（见 wallpaper.swift 的 syncScreens）；补设了并且图标正被盖住 → 盖住的那层也重画
+    func syncWallpaper() {
+        if wall.syncScreens() && covering { refreshCover() }
     }
 
     // 盖住图标的每个窗口重新画一次它那块屏幕现在的壁纸（换壁纸以后调用）

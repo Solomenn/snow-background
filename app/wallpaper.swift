@@ -329,6 +329,31 @@ final class Wallpaper {
         return img
     }
 
+    // 检查每块屏幕现在的壁纸是不是"该显示的那张"（固定着 → 固定的那张；没固定 → 这个 App 最后设的那张）：
+    //   这个 App 没在管壁纸（来源是"不自动换"并且没固定）→ 什么也不做，不动你自己设的壁纸
+    //   某块屏幕不是那张（例：新插上的第二块屏幕还是 macOS 原来的壁纸；开了"显示器具有单独的空间"后切到另一个桌面空间）
+    //     → 只给这块屏幕补设；返回 true
+    //   都对 → 什么也不做，返回 false
+    // 插拔显示器、切换桌面空间时调用，另外每 30 秒调用一次
+    @discardableResult
+    func syncScreens() -> Bool {
+        guard source != "off" || !pinned.isEmpty else { return false }
+        let want = pinned.isEmpty ? current : pinned
+        guard !want.isEmpty, FileManager.default.fileExists(atPath: want) else { return false }
+        var fixed = false
+        for screen in NSScreen.screens where NSWorkspace.shared.desktopImageURL(for: screen)?.path != want {
+            do {
+                try NSWorkspace.shared.setDesktopImageURL(URL(fileURLWithPath: want), for: screen, options: [
+                    .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
+                    .allowClipping: true,
+                ])
+                print("补设壁纸：屏幕「\(screen.localizedName)」→ \(want)")
+                fixed = true
+            } catch { print("补设壁纸失败：屏幕「\(screen.localizedName)」：\(error.localizedDescription)") }
+        }
+        return fixed
+    }
+
     // 把 url 指向的图片设成每块屏幕的桌面壁纸（等比例放大铺满，多出来的裁掉），记下现在是哪张
     func apply(_ url: URL) {
         for screen in NSScreen.screens {
