@@ -85,7 +85,7 @@ jobs:
           sleep 4
           top -l 2 -s 3 -stats pid,command,cpu | grep -E "Snow|WindowServer" > shots/cpu-uncovered.txt
           kill $PID || true; sleep 2
-          # 1d. 双击桌面空白处盖住桌面图标：桌面上先放一个文件（右上角出现它的图标）→ 截图 → 双击左下角空白处 → 截图（图标被盖住，雪还在下）
+          # 1d. 双击桌面空白处盖住桌面图标：桌面上先放一个文件（右上角出现它的图标）→ 截图 → 双击右边图标下面的空白处 (950, 400) → 截图（图标被盖住，雪还在下）
           #     → 在同一个位置再双击（这次点在盖住的那一层上）→ 截图（图标回来）
           touch "$HOME/Desktop/图标测试.txt"
           sleep 2
@@ -93,10 +93,10 @@ jobs:
           PID=$!
           sleep 6
           screencapture -x shots/cover-0-before.png
-          ./dclick >> shots/cover-log.txt
+          ./dclick 950 400 >> shots/cover-log.txt
           sleep 2
           for i in 1 2 3; do screencapture -x shots/cover-1-on$i.png; sleep 0.4; done
-          ./dclick >> shots/cover-log.txt
+          ./dclick 950 400 >> shots/cover-log.txt
           sleep 2
           screencapture -x shots/cover-2-off.png
           kill $PID || true; echo "(end)" >> shots/cover-log.txt; sleep 2

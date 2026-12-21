@@ -1,9 +1,9 @@
-// 测试用：在屏幕左下角附近（离左边 60、离底边 200，左上角为原点换算）双击鼠标左键，模拟用户双击桌面空白处
-// 用法：dclick；打印双击的位置
+// 测试用：在 (x, y)（左上角为原点）双击鼠标左键，模拟用户双击桌面空白处
+// 用法：dclick x y；打印双击的位置
 import Cocoa
 
-let h = NSScreen.screens.first!.frame.height
-let p = CGPoint(x: 60, y: h - 200)
+let a = CommandLine.arguments
+let p = CGPoint(x: Double(a[1])!, y: Double(a[2])!)
 CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
 usleep(200_000)
 for n in 1...2 {
