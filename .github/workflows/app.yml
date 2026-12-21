@@ -2,7 +2,7 @@ name: 编译雪花 App
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'snow.mp4', '.github/workflows/app.yml']
+    paths: ['app/**', 'ci/**', 'snow.mp4', '.github/workflows/app.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,6 +15,10 @@ jobs:
         run: app/build.sh
       - name: 打包成 zip
         run: cd app/build && ditto -c -k --keepParent Snow.app ../../Snow.zip
+      - name: 给 Snow 和测试工具打开辅助功能等权限
+        run: |
+          swiftc ci/dclick.swift -o dclick
+          sudo python3 ci/grant.py "$PWD"
       - name: 运行并截连续 6 帧（间隔 0.4 秒）
         run: |
           mkdir -p shots
@@ -81,6 +85,22 @@ jobs:
           sleep 4
           top -l 2 -s 3 -stats pid,command,cpu | grep -E "Snow|WindowServer" > shots/cpu-uncovered.txt
           kill $PID || true; sleep 2
+          # 1d. 双击桌面空白处盖住桌面图标：桌面上先放一个文件（右上角出现它的图标）→ 截图 → 双击左下角空白处 → 截图（图标被盖住，雪还在下）
+          #     → 在同一个位置再双击（这次点在盖住的那一层上）→ 截图（图标回来）
+          touch "$HOME/Desktop/图标测试.txt"
+          sleep 2
+          $APP > shots/cover-log.txt 2>&1 &
+          PID=$!
+          sleep 6
+          screencapture -x shots/cover-0-before.png
+          ./dclick >> shots/cover-log.txt
+          sleep 2
+          for i in 1 2 3; do screencapture -x shots/cover-1-on$i.png; sleep 0.4; done
+          ./dclick >> shots/cover-log.txt
+          sleep 2
+          screencapture -x shots/cover-2-off.png
+          kill $PID || true; echo "(end)" >> shots/cover-log.txt; sleep 2
+          rm -f "$HOME/Desktop/图标测试.txt"
           # 1c. 青柠起始页的雪（放在所有窗口前面，叠在蓝色图片上看得清）：跑 15 秒（雪从顶上落满屏幕）后量 CPU，再截 6 帧；然后弹出"雪的样式"子菜单截图
           defaults write $D snowStyle lime
           defaults write $D onTop -bool true
