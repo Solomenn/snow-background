@@ -1,5 +1,5 @@
 # 测试用：在 GitHub 的 Mac 机器上直接往系统权限数据库里写记录，
-# 给 Snow 和测试工具 dclick 打开"辅助功能""模拟鼠标""录屏"三项权限（需要 sudo）
+# 给 Snow 打开"辅助功能""模拟鼠标""录屏"三项权限（需要 sudo）
 # 用法：sudo python3 ci/grant.py 仓库根目录的绝对路径
 import os
 import sqlite3
@@ -10,7 +10,6 @@ root = sys.argv[1]
 clients = [
     "com.solomenn.snow",
     f"{root}/app/build/Snow.app/Contents/MacOS/Snow",
-    f"{root}/dclick",
     "/bin/bash",
     "/bin/sh",
     "/usr/sbin/screencapture",

@@ -168,25 +168,6 @@ final class LimeSnowView: NSView {
     }
 }
 
-// 盖住桌面图标的那一层：画一张壁纸（铺满，多出来的部分裁掉，和系统"填充屏幕"一样）
-// 用户在这一层上双击 → 调用 onDoubleClick（把这一层拿掉，图标回来）；单击什么也不做，也不会点到下面看不见的图标
-final class CoverView: NSView {
-    var image: NSImage? { didSet { needsDisplay = true } }
-    var onDoubleClick: (() -> Void)?
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.setFill()
-        bounds.fill()
-        guard let img = image, img.size.width > 0, img.size.height > 0 else { return }
-        let scale = max(bounds.width / img.size.width, bounds.height / img.size.height)
-        let size = NSSize(width: img.size.width * scale, height: img.size.height * scale)
-        img.draw(in: NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height))
-    }
-    override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { onDoubleClick?() }
-    }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var windows: [NSWindow] = []
     var player: AVPlayer!
@@ -207,10 +188,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var styleMenu = NSMenu()
     let wall = Wallpaper()
     var wallMenu = NSMenu()
-    // covering：桌面图标现在是不是被盖住了；默认 false，每次打开 App 都从 false 开始
-    //   用户在桌面空白处双击 → true；在盖住的那一层上双击 → false
-    var covering = false
-    var covers: [NSPanel] = []   // covering = true 时每块屏幕一个盖住图标的窗口；false 时是空的
 
     func applicationDidFinishLaunching(_ note: Notification) {
         // 菜单栏上一个雪花图标，点开是：亮度滑块（左边小太阳 = 淡，右边大太阳 = 亮）、"显示在所有窗口前面"开关、"雪的样式"子菜单、"壁纸"子菜单、"退出"
@@ -269,7 +246,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 壁纸有变化（换了、固定了、取消固定了）→ 菜单重画；"每日壁纸"窗口开着的话，格子也重排（边框、图钉跟着变）
         wall.onChange = { [weak self] in
             self?.refreshWallMenu()
-            self?.refreshCover()
             if self?.gallery?.window?.isVisible == true { self?.gallery?.message(nil) }
         }
         wall.update()
@@ -280,7 +256,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // 接上或拔掉显示器、改分辨率时，按新的屏幕重新开窗口
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            if self?.covering == true { self?.toggleCover() }   // 屏幕变了：先把盖住的那一层拿掉，图标露出来
             self?.makeWindows()
             // 新接的屏幕要等 macOS 准备好才能设壁纸：1 秒后检查一次，3 秒后再检查一次
             for s in [1.0, 3.0] { DispatchQueue.main.asyncAfter(deadline: .now() + s) { self?.syncWallpaper() } }
@@ -294,12 +269,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         RunLoop.main.add(syncTimer, forMode: .common)
 
         if style == "video" { player.play() }
-        // 用户在别的程序上双击鼠标左键（第二下松开时）→ 看是不是双击了桌面空白处
-        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
-            guard event.clickCount == 2 else { return }
-            let p = NSEvent.mouseLocation
-            DispatchQueue.main.async { self?.externalDoubleClick(at: p) }
-        }
         // 雪窗口被别的窗口完全挡住（比如窗口铺满了屏幕）→ 暂停播放、停掉每秒 48 次的检查；露出来一点 → 接着播
         NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] _ in
             self?.updatePlayback()
@@ -554,14 +523,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // 窗口放在哪一层：
     //   onTop = false → 桌面壁纸那一层 + 1：在壁纸上面，在桌面图标和所有窗口下面
     //   onTop = true  → 菜单栏那一层：在普通窗口和全屏 App 上面
-    //   covering = true 并且 onTop = false → 桌面图标那一层 + 2：在盖住图标的那一层上面，在所有窗口下面
     func applyLevel(_ w: NSWindow) {
         if onTop {
             w.level = .statusBar
             w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        } else if covering {
-            w.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 2)
-            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         } else {
             w.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
             w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
@@ -593,78 +558,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // 切换盖不盖住桌面图标：
-    //   现在没盖 → 每块屏幕在桌面图标上面开一个窗口，画当前壁纸；雪窗口挪到它上面
-    //   现在盖着 → 关掉这些窗口；雪窗口挪回图标下面
-    // 系统设置和访达都不改：图标只是被一张壁纸挡住，桌面上的文件、访达里的"桌面"文件夹都不变
-    func toggleCover() {
-        covering.toggle()
-        print(covering ? "盖住桌面图标" : "露出桌面图标")
-        covers.forEach { $0.orderOut(nil) }
-        covers = []
-        if covering {
-            covers = NSScreen.screens.map { screen in
-                let w = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-                w.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-                w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-                w.hasShadow = false
-                w.isReleasedWhenClosed = false
-                let v = CoverView(frame: NSRect(origin: .zero, size: screen.frame.size))
-                v.onDoubleClick = { [weak self] in self?.toggleCover() }
-                w.contentView = v
-                w.setFrame(screen.frame, display: false)
-                w.orderFrontRegardless()
-                return w
-            }
-            refreshCover()
-        }
-        windows.forEach { applyLevel($0); $0.orderFrontRegardless() }
-    }
-
-    // 每块屏幕的壁纸不是该显示的那张 → 补设（见 wallpaper.swift 的 syncScreens）；补设了并且图标正被盖住 → 盖住的那层也重画
+    // 每块屏幕的壁纸不是该显示的那张 → 补设（见 wallpaper.swift 的 syncScreens）
     func syncWallpaper() {
-        if wall.syncScreens() && covering { refreshCover() }
-    }
-
-    // 盖住图标的每个窗口重新画一次它那块屏幕现在的壁纸（换壁纸以后调用）
-    func refreshCover() {
-        for (w, screen) in zip(covers, NSScreen.screens) {
-            guard let v = w.contentView as? CoverView else { continue }
-            v.image = NSWorkspace.shared.desktopImageURL(for: screen).flatMap { NSImage(contentsOf: $0) }
-        }
-    }
-
-    // 鼠标在别的程序上双击了，位置是 p（左下角为原点）：
-    //   还没有辅助功能权限？ → 弹一次系统的授权提示，这次什么也不做
-    //   双击的位置是桌面空白处（最上面的东西属于访达，并且不是某个图标或它的名字）？
-    //     是 → 盖住桌面图标
-    //     否（双击的是图标、窗口、程序坞……） → 什么也不做
-    //   例：双击桌面右上角的"简历.pdf" → 照常打开它，不盖；双击桌面中间没有东西的地方 → 图标被盖住
-    var askedTrust = false
-    func externalDoubleClick(at p: NSPoint) {
-        guard !covering, let top = NSScreen.screens.first?.frame.maxY else { return }
-        guard AXIsProcessTrusted() else {
-            if !askedTrust {
-                askedTrust = true
-                print("双击桌面：没有辅助功能权限，弹出授权提示")
-                _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-            }
-            return
-        }
-        var el: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(top - p.y), &el) == .success, let e = el else {
-            print("双击桌面：这个位置取不到东西 \(p)")
-            return
-        }
-        var pid: pid_t = 0
-        AXUIElementGetPid(e, &pid)
-        var v: CFTypeRef?
-        AXUIElementCopyAttributeValue(e, kAXRoleAttribute as CFString, &v)
-        let role = v as? String ?? ""
-        let owner = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""
-        let empty = owner == "com.apple.finder" && ["AXScrollArea", "AXGroup", "AXList", "AXWindow"].contains(role)
-        print("双击桌面：位置 \(p) 程序 \(owner) 角色 \(role) → \(empty ? "空白处，盖住图标" : "不是空白处")")
-        if empty { toggleCover() }
+        _ = wall.syncScreens()
     }
 
     // playing：现在是不是在播，默认 true；有哪块屏幕上的雪窗口露出来 → true，全都被挡住 → false

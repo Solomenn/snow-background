@@ -15,9 +15,8 @@ jobs:
         run: app/build.sh
       - name: 打包成 zip
         run: cd app/build && ditto -c -k --keepParent Snow.app ../../Snow.zip
-      - name: 给 Snow 和测试工具打开辅助功能等权限
+      - name: 给 Snow 打开录屏等权限
         run: |
-          swiftc ci/dclick.swift -o dclick
           sudo python3 ci/grant.py "$PWD"
       - name: 运行并截连续 6 帧（间隔 0.4 秒）
         run: |
@@ -85,22 +84,6 @@ jobs:
           sleep 4
           top -l 2 -s 3 -stats pid,command,cpu | grep -E "Snow|WindowServer" > shots/cpu-uncovered.txt
           kill $PID || true; sleep 2
-          # 1d. 双击桌面空白处盖住桌面图标：桌面上先放一个文件（右上角出现它的图标）→ 截图 → 双击右边图标下面的空白处 (950, 400) → 截图（图标被盖住，雪还在下）
-          #     → 在同一个位置再双击（这次点在盖住的那一层上）→ 截图（图标回来）
-          touch "$HOME/Desktop/图标测试.txt"
-          sleep 2
-          $APP > shots/cover-log.txt 2>&1 &
-          PID=$!
-          sleep 6
-          screencapture -x shots/cover-0-before.png
-          ./dclick 950 400 >> shots/cover-log.txt
-          sleep 2
-          for i in 1 2 3; do screencapture -x shots/cover-1-on$i.png; sleep 0.4; done
-          ./dclick 950 400 >> shots/cover-log.txt
-          sleep 2
-          screencapture -x shots/cover-2-off.png
-          kill $PID || true; echo "(end)" >> shots/cover-log.txt; sleep 2
-          rm -f "$HOME/Desktop/图标测试.txt"
           # 1c. 青柠起始页的雪（放在所有窗口前面，叠在蓝色图片上看得清）：跑 15 秒（雪从顶上落满屏幕）后量 CPU，再截 6 帧；然后弹出"雪的样式"子菜单截图
           defaults write $D snowStyle lime
           defaults write $D onTop -bool true
@@ -182,12 +165,6 @@ jobs:
           screencapture -x shots/dual-red-1.png shots/dual-red-2.png || true
           sleep 35
           screencapture -x shots/dual-fixed-1.png shots/dual-fixed-2.png || true
-          # 2d. 在第二块屏幕的桌面空白处双击（第二块屏幕在第一块右边，x = 1920 + 960）→ 截图，看两块屏幕的图标是不是都被盖住
-          ./dclick 2880 400 >> shots/dual-log.txt || true
-          sleep 3
-          screencapture -x shots/dual-cover-1.png shots/dual-cover-2.png || true
-          ./dclick 2880 400 >> shots/dual-log.txt || true
-          sleep 2
           kill $VPID || true; sleep 2
           kill $PID || true; echo "(end)" >> shots/dual-log.txt; sleep 2
           # 3. "Bing 每日壁纸"窗口：打开、等缩略图，截图；然后下载第 2 张、把第 3 张设为壁纸，再截图，列出壁纸库
