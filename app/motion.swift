@@ -11,7 +11,6 @@ enum Motion {
     static let soft = CAMediaTimingFunction(controlPoints: 0.45, 0, 0.25, 1)
 
     // 把 windows 里每个窗口的画面（contentView）的不透明度在 seconds 秒内变成 alpha，变完后调用 done
-    //   不改窗口自己的不透明度：窗口从全透明开始淡入时，青柠起始页的雪会一直不显示
     static func fade(_ windows: [NSWindow], to alpha: CGFloat, _ seconds: Double, done: @escaping () -> Void = {}) {
         let views = windows.compactMap { $0.contentView }
         if off || views.isEmpty { views.forEach { $0.alphaValue = alpha }; done(); return }

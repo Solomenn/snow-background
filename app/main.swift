@@ -117,6 +117,13 @@ final class LimeSnowView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.isOpaque = false
+        // 视图正中间放一个 2×2 点、不透明度 0.02、眼睛看不出来的白点。
+        //   刚开始所有雪花都在窗口上面，窗口里什么都没有；窗口放在桌面那一层时，macOS 会从此一直不画这个窗口，雪落下来了也看不见
+        //   有了这个白点，窗口里一开始就有东西，雪就能正常显示
+        let dot = CALayer()
+        dot.frame = CGRect(x: frame.width / 2, y: frame.height / 2, width: 2, height: 2)
+        dot.backgroundColor = NSColor(white: 1, alpha: 0.02).cgColor
+        layer?.addSublayer(dot)
         reset()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -660,9 +667,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let frame = NSRect(origin: .zero, size: screen.frame.size)
             if style == "lime" {
                 w.contentView = LimeSnowView(frame: frame)
-                if trick == 2 { w.contentView?.layer?.backgroundColor = NSColor(white: 1, alpha: 0.004).cgColor }
-                if trick == 3 { let d = CALayer(); d.frame = CGRect(x: frame.width / 2, y: frame.height / 2, width: 2, height: 2); d.backgroundColor = NSColor(white: 1, alpha: 0.02).cgColor; w.contentView?.layer?.addSublayer(d) }
-                if trick == 5 { w.level = .statusBar }
             } else if let device = device {
                 w.contentView = MetalSnowView(frame: frame, device: device)
             } else {
