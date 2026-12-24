@@ -32,6 +32,7 @@ final class GalleryWindow: NSWindowController {
     let wall: Wallpaper
     var page = 0            // 0 = Bing，1 = Unsplash，2 = 收藏；默认 Bing
     var tiles: [Tile] = []
+    var bingTiles: [Tile] = []          // Bing 页上次取到的格子；切回 Bing 页时先摆出来，不用等
     // 下面四个只管动画
     var entering = false                 // 默认 false；打开窗口、切换页 → true，格子下一次排出来时从下往上淡入，然后变回 false
     var saving: Set<String> = []         // 正在存原图的那几格（存进壁纸库的完整路径），它们的下载按钮一明一暗
@@ -76,7 +77,7 @@ final class GalleryWindow: NSWindowController {
         load()
     }
 
-    @objc func switchPage() { page = tabs.selectedSegment; tiles = []; entering = true; load() }
+    @objc func switchPage() { page = tabs.selectedSegment; tiles = page == 0 ? bingTiles : []; entering = true; load() }
     func select(page p: Int) { tabs.selectedSegment = p; page = p }
 
     // 取当前这一页的格子，取到后重排
@@ -95,13 +96,15 @@ final class GalleryWindow: NSWindowController {
             done?()
             return
         }
-        message("正在从 Bing 取列表…")
+        message(tiles.isEmpty ? "正在从 Bing 取列表…" : nil)
         wall.bingList(idx: 0, n: 8) { [weak self] a in
             self?.wall.bingList(idx: 7, n: 8) { b in
                 guard let self = self, self.page == 0 else { return }
                 var seen = Set<String>(), all: [Wallpaper.BingImage] = []
                 for i in a + b where !seen.contains(i.date) { seen.insert(i.date); all.append(i) }
-                self.tiles = all.map(self.bingTile)
+                // 这次没取到 → 上次取到的格子留着
+                if !all.isEmpty { self.bingTiles = all.map(self.bingTile) }
+                self.tiles = self.bingTiles
                 self.message(all.isEmpty ? "连不上 Bing，过一会儿再打开试试" : nil)
                 done?()
             }

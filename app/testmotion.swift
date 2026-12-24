@@ -12,16 +12,16 @@ extension AppDelegate {
         }
         func style(_ s: String) { let i = NSMenuItem(); i.representedObject = s; pickStyle(i) }
         print("减弱动态效果 \(Motion.off)")
-        step(1, "bing") { self.wall.setSource("bing") }
-        step(14, "next") { self.wall.next() }
-        step(9, "lime") { style("lime") }
-        step(7, "ontop") { self.toggleOnTop(NSMenuItem()) }
-        step(3, "video") { style("video") }
+        func slow(_ k: Float) { self.gallery!.window!.contentView!.layer!.speed = k }
+        step(2, "lime") { style("lime") }
+        step(8, "video") { style("video") }
         step(3, "gallery") { self.openGallery() }
+        step(6, "fav") { slow(0.2); self.gallery!.tabs.selectedSegment = 2; self.gallery!.switchPage() }
+        step(4, "bingpage") { self.gallery!.tabs.selectedSegment = 0; self.gallery!.switchPage() }
         step(6, "hover") { (self.gallery!.grid.subviews[0].subviews[0] as! ThumbView).hover(true) }
-        step(3, "save") { self.gallery!.download(index: 4, thenSet: true) }
-        step(6, "fav") { self.gallery!.tabs.selectedSegment = 2; self.gallery!.switchPage() }
-        step(3, "bingpage") { self.gallery!.tabs.selectedSegment = 0; self.gallery!.switchPage() }
+        step(5, "save") { self.gallery!.download(index: 4, thenSet: true) }
+        step(3, "saved") {}
+        step(3, "glow") { (self.gallery!.grid.subviews[2].subviews[3] as! IconButton).hover(true) }
         step(4, "end") {}
     }
 }
