@@ -314,6 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         if env["SNOW_TEST"] == "switch" { testSwitch() }
+        if env["SNOW_TEST"] == "motion" { testMotion() }
         // 视频雪：每秒 48 次检查（视频每秒 24 帧，每帧检查两次）：视频有新的一帧，就把它变成雪，交给每个窗口去画
         // 青柠起始页的雪：每秒 60 次，每个窗口里的雪花走一帧
         startTimer()
