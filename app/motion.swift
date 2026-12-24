@@ -10,13 +10,15 @@ enum Motion {
     // 开头慢、中间快、结尾慢，用在淡入淡出上
     static let soft = CAMediaTimingFunction(controlPoints: 0.45, 0, 0.25, 1)
 
-    // 把 windows 里每个窗口的不透明度在 seconds 秒内变成 alpha，变完后调用 done
+    // 把 windows 里每个窗口的画面（contentView）的不透明度在 seconds 秒内变成 alpha，变完后调用 done
+    //   不改窗口自己的不透明度：窗口从全透明开始淡入时，青柠起始页的雪会一直不显示
     static func fade(_ windows: [NSWindow], to alpha: CGFloat, _ seconds: Double, done: @escaping () -> Void = {}) {
-        if off || windows.isEmpty { windows.forEach { $0.alphaValue = alpha }; done(); return }
+        let views = windows.compactMap { $0.contentView }
+        if off || views.isEmpty { views.forEach { $0.alphaValue = alpha }; done(); return }
         NSAnimationContext.runAnimationGroup({ c in
             c.duration = seconds
             c.timingFunction = soft
-            windows.forEach { $0.animator().alphaValue = alpha }
+            views.forEach { $0.animator().alphaValue = alpha }
         }, completionHandler: done)
     }
 
@@ -26,9 +28,9 @@ enum Motion {
         let a = CABasicAnimation(keyPath: key)
         a.fromValue = from
         a.toValue = to
-        a.duration = seconds * 5
+        a.duration = seconds
         a.timingFunction = out
-        a.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay * 5
+        a.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
         a.fillMode = .backwards
         layer.add(a, forKey: "enter-" + key)
     }

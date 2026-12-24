@@ -645,7 +645,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 w.contentView = ImageSnowView(frame: frame)
             }
             w.setFrame(screen.frame, display: true)
-            if fade { w.alphaValue = 0 }
+            if fade { w.contentView?.alphaValue = 0 }
             w.orderFrontRegardless()
             return w
         }

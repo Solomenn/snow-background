@@ -20,11 +20,13 @@ extension AppDelegate {
             }
         }
         step(2, "lime") { style("lime") }
-        for i in 1...8 { step(1.5, "t\(i)") {}; report("r\(i)") }
+        for i in 1...6 { step(1.5, "t\(i)") {}; report("r\(i)") }
         step(1, "ontop") { self.toggleOnTop(NSMenuItem()) }
-        for i in 9...12 { step(1.5, "t\(i)") {}; report("r\(i)") }
-        step(1, "awake") { awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "x"); self.toggleOnTop(NSMenuItem()) }
-        for i in 13...16 { step(1.5, "t\(i)") {}; report("r\(i)") }
+        for i in 7...8 { step(1.5, "t\(i)") {}; report("r\(i)") }
+        step(1, "back") { self.toggleOnTop(NSMenuItem()) }
+        step(2, "video") { style("video") }
+        step(4, "bing") { self.wall.setSource("bing") }
+        step(9, "next") { self.wall.next() }
         step(4, "end") {}
     }
 }
