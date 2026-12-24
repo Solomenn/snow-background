@@ -26,9 +26,9 @@ enum Motion {
         let a = CABasicAnimation(keyPath: key)
         a.fromValue = from
         a.toValue = to
-        a.duration = seconds
+        a.duration = seconds * 5
         a.timingFunction = out
-        a.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay
+        a.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + delay * 5
         a.fillMode = .backwards
         layer.add(a, forKey: "enter-" + key)
     }

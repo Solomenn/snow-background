@@ -16,7 +16,7 @@ extension AppDelegate {
         step(2, "lime") { style("lime") }
         step(8, "video") { style("video") }
         step(3, "gallery") { self.openGallery() }
-        step(6, "fav") { slow(0.2); self.gallery!.tabs.selectedSegment = 2; self.gallery!.switchPage() }
+        step(6, "fav") { self.gallery!.tabs.selectedSegment = 2; self.gallery!.switchPage() }
         step(4, "bingpage") { self.gallery!.tabs.selectedSegment = 0; self.gallery!.switchPage() }
         step(6, "hover") { (self.gallery!.grid.subviews[0].subviews[0] as! ThumbView).hover(true) }
         step(5, "save") { self.gallery!.download(index: 4, thenSet: true) }

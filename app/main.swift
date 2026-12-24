@@ -612,13 +612,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // 每块屏幕开一个窗口：无边框、透明、鼠标点穿，层级按 onTop 决定，所有桌面空间都显示
     //   fade = true（刚打开 App、换雪的样式）→ 新窗口淡入，旧窗口淡出后关掉
-    //     换成青柠起始页的雪 → 旧窗口用 4 秒慢慢淡出，因为新雪要几秒才从顶上落下来；换成视频雪 → 0.9 秒
+    //     换成青柠起始页的雪 → 旧窗口用 6 秒慢慢淡出，因为新雪要几秒才从顶上落下来；换成视频雪 → 0.9 秒
     //   fade = false（接上或拔掉显示器、改分辨率）→ 旧窗口马上关掉，新窗口马上出现
     func makeWindows(fade: Bool = false) {
         let old = windows
         if fade {
             leaving += old
-            Motion.fade(old, to: 0, style == "lime" ? 4 : 0.9) { [weak self] in
+            Motion.fade(old, to: 0, style == "lime" ? 6 : 0.9) { [weak self] in
                 old.forEach { $0.orderOut(nil) }
                 guard let self = self else { return }
                 self.leaving.removeAll { w in old.contains { $0 === w } }

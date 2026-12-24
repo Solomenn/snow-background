@@ -102,8 +102,11 @@ final class GalleryWindow: NSWindowController {
                 guard let self = self, self.page == 0 else { return }
                 var seen = Set<String>(), all: [Wallpaper.BingImage] = []
                 for i in a + b where !seen.contains(i.date) { seen.insert(i.date); all.append(i) }
+                let new = all.map(self.bingTile)
+                // 取到的和已经摆出来的是同样几天 → 不重画（重画会打断正在放的动画）
+                if !new.isEmpty && new.map(\.text) == self.tiles.map(\.text) { done?(); return }
                 // 这次没取到 → 上次取到的格子留着
-                if !all.isEmpty { self.bingTiles = all.map(self.bingTile) }
+                if !new.isEmpty { self.bingTiles = new }
                 self.tiles = self.bingTiles
                 self.message(all.isEmpty ? "连不上 Bing，过一会儿再打开试试" : nil)
                 done?()
