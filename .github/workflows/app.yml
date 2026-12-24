@@ -4,7 +4,7 @@ on:
     branches: [wall-switch-test]
 jobs:
   t:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - run: app/build.sh
@@ -59,7 +59,7 @@ jobs:
           SNOW_TEST=motion $APP > shots/motion-log.txt 2>&1 &
           PID=$!
           END=$((SECONDS+140))
-          while [ $SECONDS -lt $END ] && ! grep -q "MARK.* end" shots/motion-log.txt; do screencapture -x -t jpg f/$(perl -MTime::HiRes=time -e 'printf "%d", time*1000').jpg; done
+          while [ $SECONDS -lt $END ] && ! grep -q "MARK.* end" shots/motion-log.txt; do screencapture -x -t jpg f/$(perl -MTime::HiRes=time -e 'printf "%d", time*1000').jpg || true; done
           if kill -0 $PID 2>/dev/null; then echo "App 还活着"; sample $PID 2 -file /tmp/s.txt >/dev/null 2>&1 || true; sed -n '/Call graph/,/^$/p' /tmp/s.txt | tail -45; kill $PID || true; else echo "App 已经没了"; fi
           sleep 8
           for c in ~/Library/Logs/DiagnosticReports/Snow*; do [ -e "$c" ] && python3 -c "
