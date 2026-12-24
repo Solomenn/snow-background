@@ -32,6 +32,11 @@ final class GalleryWindow: NSWindowController {
     let wall: Wallpaper
     var page = 0            // 0 = Bing，1 = Unsplash，2 = 收藏；默认 Bing
     var tiles: [Tile] = []
+    // 下面四个只管动画
+    var entering = false                 // 默认 false；打开窗口、切换页 → true，格子下一次排出来时从下往上淡入，然后变回 false
+    var saving: Set<String> = []         // 正在存原图的那几格（存进壁纸库的完整路径），它们的下载按钮一明一暗
+    var justSaved: String?               // 刚存好的那一格，画出来时绿色勾弹一下；画完变回空
+    var frames: [String: NSRect] = [:]   // 每一格上次排在哪里（按存进壁纸库的完整路径找）；位置变了就滑过去
     let grid = FlippedView()
     let tabs = NSSegmentedControl(labels: ["Bing", "Unsplash", "收藏"], trackingMode: .selectOne, target: nil, action: nil)
     static let cols = 3, tileW: CGFloat = 260, imgH: CGFloat = 146, tileH: CGFloat = 146 + 56, gap: CGFloat = 16, top: CGFloat = 44
@@ -67,10 +72,11 @@ final class GalleryWindow: NSWindowController {
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+        entering = true
         load()
     }
 
-    @objc func switchPage() { page = tabs.selectedSegment; load() }
+    @objc func switchPage() { page = tabs.selectedSegment; tiles = []; entering = true; load() }
     func select(page p: Int) { tabs.selectedSegment = p; page = p }
 
     // 取当前这一页的格子，取到后重排
@@ -152,26 +158,41 @@ final class GalleryWindow: NSWindowController {
         for (n, t) in tiles.enumerated() {
             let x = g + CGFloat(n % cols) * (GalleryWindow.tileW + g)
             let ty = y + CGFloat(n / cols) * (GalleryWindow.tileH + g)
-            grid.addSubview(tileView(t, n, NSRect(x: x, y: ty, width: GalleryWindow.tileW, height: GalleryWindow.tileH)))
+            let v = tileView(t, n, NSRect(x: x, y: ty, width: GalleryWindow.tileW, height: GalleryWindow.tileH))
+            grid.addSubview(v)
+            let key = t.libraryFile.path
+            if entering {
+                // 一格比前一格晚 0.03 秒，第 12 格以后不再更晚（窗口里最多看得到这么多）
+                let delay = 0.03 * Double(min(n, 12))
+                Motion.enter(v.layer, "opacity", from: 0, to: 1, 0.45, delay: delay)
+                Motion.enter(v.layer, "transform.translation.y", from: 14, to: 0, 0.55, delay: delay)
+            } else if let was = frames[key], was.origin != v.frame.origin {
+                Motion.enter(v.layer, "transform.translation.x", from: was.minX - v.frame.minX, to: 0, 0.45)
+                Motion.enter(v.layer, "transform.translation.y", from: was.minY - v.frame.minY, to: 0, 0.45)
+            }
         }
+        if !tiles.isEmpty { entering = false }
+        justSaved = nil
+        frames = [:]
+        for (t, v) in zip(tiles, grid.subviews.suffix(tiles.count)) { frames[t.libraryFile.path] = v.frame }
     }
 
     // 一格：缩略图、两行字、下载按钮、设为壁纸按钮
     func tileView(_ t: Tile, _ n: Int, _ frame: NSRect) -> NSView {
         let v = FlippedView(frame: frame)
+        v.wantsLayer = true
         let have = FileManager.default.fileExists(atPath: t.libraryFile.path)
-        let img = NSImageView(frame: NSRect(x: 0, y: 0, width: frame.width, height: GalleryWindow.imgH))
-        img.imageScaling = .scaleProportionallyUpOrDown
-        img.wantsLayer = true
-        img.layer?.cornerRadius = 8
-        img.layer?.masksToBounds = true
+        let img = ThumbView(frame: NSRect(x: 0, y: 0, width: frame.width, height: GalleryWindow.imgH))
         img.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
         if wall.current == t.libraryFile.path {
             img.layer?.borderWidth = 3
             img.layer?.borderColor = NSColor.controlAccentColor.cgColor
         }
         v.addSubview(img)
-        t.loadThumb { img.image = $0 }
+        // 缩略图马上就有（存在电脑上）→ 直接放上；要从网上取 → 取到后淡入
+        var waiting = false
+        t.loadThumb { img.show($0, fade: waiting) }
+        waiting = true
         let label = NSTextField(wrappingLabelWithString: t.text)
         label.frame = NSRect(x: 0, y: GalleryWindow.imgH + 6, width: frame.width - 64, height: 44)
         label.font = .systemFont(ofSize: 12)
@@ -184,6 +205,8 @@ final class GalleryWindow: NSWindowController {
         dl.frame = NSRect(x: frame.width - 58, y: GalleryWindow.imgH + 8, width: 26, height: 26)
         if have { dl.contentTintColor = .systemGreen }
         v.addSubview(dl)
+        if saving.contains(t.libraryFile.path) { dl.breathe() }
+        if justSaved == t.libraryFile.path { Motion.pop(dl, from: 0.3) }
         let set = iconButton("desktopcomputer", "设为壁纸并固定", n, #selector(setWallpaper(_:)))
         set.frame = NSRect(x: frame.width - 28, y: GalleryWindow.imgH + 8, width: 26, height: 26)
         v.addSubview(set)
@@ -195,6 +218,7 @@ final class GalleryWindow: NSWindowController {
             pin.layer?.backgroundColor = NSColor.white.cgColor
             pin.layer?.cornerRadius = 14
             v.addSubview(pin)
+            if justSaved == t.libraryFile.path { Motion.pop(pin, from: 0.3) }
         }
         let menu = contextMenu(n)
         v.menu = menu; img.menu = menu; label.menu = menu
@@ -236,8 +260,9 @@ final class GalleryWindow: NSWindowController {
         if page == 0 { message(nil) } else { load() }
     }
 
-    func iconButton(_ symbol: String, _ tip: String, _ tag: Int, _ action: Selector) -> NSButton {
-        let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: self, action: action)
+    func iconButton(_ symbol: String, _ tip: String, _ tag: Int, _ action: Selector) -> IconButton {
+        let b = IconButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: self, action: action)
+        b.wantsLayer = true
         b.isBordered = false
         b.toolTip = tip
         b.tag = tag
@@ -265,9 +290,13 @@ final class GalleryWindow: NSWindowController {
         guard index < tiles.count else { return }
         let t = tiles[index]
         window?.subtitle = "正在存原图…"
+        let key = t.libraryFile.path
+        if !FileManager.default.fileExists(atPath: key) { saving.insert(key); message(nil) }
         t.fetch { [weak self] ok in
             guard let self = self else { return }
+            self.saving.remove(key)
             if ok && thenSet { self.wall.pin(t.libraryFile.path) }
+            if ok { self.justSaved = key }
             print(ok ? "已存进壁纸库：\(t.libraryFile.path)" : "存原图失败：\(t.text)")
             self.window?.subtitle = ok ? "" : "存原图失败，过一会儿再试"
             self.message(nil)

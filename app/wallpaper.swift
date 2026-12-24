@@ -440,8 +440,9 @@ final class Wallpaper {
         return fixed
     }
 
-    // 把 url 指向的图片设成一块屏幕的桌面壁纸（等比例放大铺满，多出来的裁掉）；设成了返回 true
+    // 把 url 指向的图片设成一块屏幕的桌面壁纸（等比例放大铺满，多出来的裁掉），旧壁纸慢慢融成新壁纸；设成了返回 true
     private func set(_ url: URL, on screen: NSScreen) -> Bool {
+        WallpaperFade.cover(screen, changingTo: url)
         do {
             try NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: [
                 .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,

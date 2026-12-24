@@ -170,6 +170,8 @@ final class LimeSnowView: NSView {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var windows: [NSWindow] = []
+    // 换雪的样式时正在淡出的旧窗口：淡出的时候里面的雪还在落，淡完就关掉；平时是空的
+    var leaving: [NSWindow] = []
     var player: AVPlayer!
     var output: AVPlayerItemVideoOutput!
     var timer: Timer?
@@ -241,7 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if self?.playing == true && self?.style == "video" { self?.player.play() }
         }
 
-        makeWindows()
+        makeWindows(fade: true)
         // 壁纸：启动时按设置换一次；之后每 10 分钟、电脑醒来时再看一次（过了 0 点就换成新的一天那张）
         // 壁纸有变化（换了、固定了、取消固定了）→ 菜单重画；"每日壁纸"窗口开着的话，格子也重排（边框、图钉跟着变）
         wall.onChange = { [weak self] in
@@ -436,10 +438,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if wall.loading {
             let c = NSMenuItem(title: "正在取图…", action: nil, keyEquivalent: ""); c.isEnabled = false; notes.append(c)
         }
-        if !wall.loading && wall.pinned.isEmpty && wall.source == "bing" && !wall.credit.isEmpty {
+        if !wall.loading && wall.pinned.isEmpty && wall.source == "bing" && wall.error.isEmpty && !wall.credit.isEmpty {
             let c = NSMenuItem(title: wall.credit, action: nil, keyEquivalent: ""); c.isEnabled = false; notes.append(c)
         }
-        if !wall.loading && wall.pinned.isEmpty && wall.source == "unsplash" && !wall.unsplashCredit.isEmpty {
+        if !wall.loading && wall.pinned.isEmpty && wall.source == "unsplash" && wall.error.isEmpty && !wall.unsplashCredit.isEmpty {
             let c = NSMenuItem(title: "摄影师：\(wall.unsplashCredit) / Unsplash", action: #selector(openPhotographer), keyEquivalent: "")
             c.target = self; notes.append(c)
         }
@@ -559,7 +561,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // 点"雪的样式"里的一行时调用：记下新样式，存起来，按新样式重新开窗口；
-    //   新样式是视频雪且雪没被挡住 → 接着播视频；新样式是青柠起始页的雪 → 视频暂停
+    //   新样式是视频雪且雪没被挡住 → 接着播视频；新样式是青柠起始页的雪 → 旧窗口淡出完，视频暂停
     //   然后按新样式重开计时器（视频雪每秒 48 次，青柠起始页的雪每秒 60 次）
     @objc func pickStyle(_ sender: NSMenuItem) {
         let s = sender.representedObject as? String ?? "video"
@@ -567,12 +569,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         style = s
         UserDefaults.standard.set(style, forKey: "snowStyle")
         refreshStyleMenu()
-        makeWindows()
+        makeWindows(fade: true)
         if style == "video" {
             if playing { player.play() }
             if let b = lastBuffer { show(snowImage(from: b, gain: gain)) }
-        } else {
-            player.pause()
         }
         if playing { startTimer() }
     }
@@ -584,12 +584,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let b = lastBuffer { show(snowImage(from: b, gain: gain)) }
     }
 
-    // 点"显示在所有窗口前面"时调用：在"只在桌面背景上"和"所有窗口前面"之间切换，存起来，马上改所有窗口的层级
+    // 点"显示在所有窗口前面"时调用：在"只在桌面背景上"和"所有窗口前面"之间切换，存起来；雪先淡出，改好所有窗口的层级，再淡入
     @objc func toggleOnTop(_ sender: NSMenuItem) {
         onTop.toggle()
         UserDefaults.standard.set(onTop, forKey: "onTop")
         topItem.state = onTop ? .on : .off
-        windows.forEach { applyLevel($0); $0.orderFrontRegardless() }
+        Motion.fade(windows, to: 0, 0.25) { [weak self] in
+            guard let self = self else { return }
+            self.windows.forEach { self.applyLevel($0); $0.orderFrontRegardless() }
+            Motion.fade(self.windows, to: 1, 0.5)
+        }
     }
 
     // 窗口放在哪一层：
@@ -606,8 +610,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // 每块屏幕开一个窗口：无边框、透明、鼠标点穿，层级按 onTop 决定，所有桌面空间都显示
-    func makeWindows() {
-        windows.forEach { $0.orderOut(nil) }
+    //   fade = true（刚打开 App、换雪的样式）→ 新窗口淡入，旧窗口淡出后关掉
+    //   fade = false（接上或拔掉显示器、改分辨率）→ 旧窗口马上关掉，新窗口马上出现
+    func makeWindows(fade: Bool = false) {
+        let old = windows
+        if fade {
+            leaving += old
+            Motion.fade(old, to: 0, 0.9) { [weak self] in
+                old.forEach { $0.orderOut(nil) }
+                guard let self = self else { return }
+                self.leaving.removeAll { w in old.contains { $0 === w } }
+                if self.style == "lime" { self.player.pause() }
+            }
+        } else {
+            (old + leaving).forEach { $0.orderOut(nil) }
+            leaving = []
+        }
         windows = NSScreen.screens.map { screen in
             let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
             w.isOpaque = false
@@ -625,9 +643,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 w.contentView = ImageSnowView(frame: frame)
             }
             w.setFrame(screen.frame, display: true)
+            if fade { w.alphaValue = 0 }
             w.orderFrontRegardless()
             return w
         }
+        if fade { Motion.fade(windows, to: 1, 0.9) }
     }
 
     // 每块屏幕的壁纸不是该显示的那张 → 补设（见 wallpaper.swift 的 syncScreens）
@@ -660,11 +680,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // 计时器每响一次：青柠起始页的雪 → 每个窗口里的雪花走一帧；视频雪 → 看视频有没有新的一帧
+    //   换样式、旧窗口还在淡出时，两种雪都走
     func tick() {
-        if style == "lime" {
-            for w in windows { (w.contentView as? LimeSnowView)?.step() }
-            return
-        }
+        for w in windows + leaving { (w.contentView as? LimeSnowView)?.step() }
+        if style == "lime" && leaving.isEmpty { return }
         let t = output.itemTime(forHostTime: CACurrentMediaTime())
         guard output.hasNewPixelBuffer(forItemTime: t),
               let buffer = output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) else { return }
@@ -674,7 +693,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // 把一帧雪交给每个窗口去画
     func show(_ snow: CIImage) {
-        for w in windows {
+        for w in windows + leaving {
             if let v = w.contentView as? MetalSnowView { v.image = snow; v.needsDisplay = true }
             if let v = w.contentView as? ImageSnowView { v.image = snow }
         }
