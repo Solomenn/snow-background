@@ -8,5 +8,6 @@ for arch in arm64 x86_64; do
 done
 lipo -create build/Snow-arm64 build/Snow-x86_64 -output build/Snow.app/Contents/MacOS/Snow
 cp Info.plist build/Snow.app/Contents/Info.plist
+cp AppIcon.icns build/Snow.app/Contents/Resources/AppIcon.icns   # 图标
 cp ../snow.mp4 build/Snow.app/Contents/Resources/snow.mp4
 codesign --force --deep -s - build/Snow.app
