@@ -4,7 +4,7 @@ on:
     branches: [wall-switch-test]
 jobs:
   t:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - run: app/build.sh
