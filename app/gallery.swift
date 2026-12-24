@@ -161,10 +161,11 @@ final class GalleryWindow: NSWindowController {
         }
         let rows = (tiles.count + cols - 1) / cols
         grid.frame = NSRect(x: 0, y: 0, width: width, height: y + CGFloat(rows) * (GalleryWindow.tileH + g))
+        let onDesk = wall.managing ? wall.currentLibraryFile : nil   // 现在桌面上这张图，存进壁纸库时是哪个文件
         for (n, t) in tiles.enumerated() {
             let x = g + CGFloat(n % cols) * (GalleryWindow.tileW + g)
             let ty = y + CGFloat(n / cols) * (GalleryWindow.tileH + g)
-            let v = tileView(t, n, NSRect(x: x, y: ty, width: GalleryWindow.tileW, height: GalleryWindow.tileH))
+            let v = tileView(t, n, onDesk: t.localFiles.contains { $0.path == wall.current } || t.libraryFile == onDesk, NSRect(x: x, y: ty, width: GalleryWindow.tileW, height: GalleryWindow.tileH))
             grid.addSubview(v)
             let key = t.libraryFile.path
             if entering {
@@ -183,14 +184,14 @@ final class GalleryWindow: NSWindowController {
         for (t, v) in zip(tiles, grid.subviews.suffix(tiles.count)) { frames[t.libraryFile.path] = v.frame }
     }
 
-    // 一格：缩略图、两行字、下载按钮、设为壁纸按钮
-    func tileView(_ t: Tile, _ n: Int, _ frame: NSRect) -> NSView {
+    // 一格：缩略图、两行字、下载按钮、设为壁纸按钮；onDesk = 桌面上现在就是这张 → 加蓝色边框
+    func tileView(_ t: Tile, _ n: Int, onDesk: Bool, _ frame: NSRect) -> NSView {
         let v = FlippedView(frame: frame)
         v.wantsLayer = true
         let have = FileManager.default.fileExists(atPath: t.libraryFile.path)
         let img = ThumbView(frame: NSRect(x: 0, y: 0, width: frame.width, height: GalleryWindow.imgH))
         img.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
-        if t.localFiles.contains(where: { $0.path == wall.current }) {
+        if onDesk {
             img.layer?.borderWidth = 3
             img.layer?.borderColor = NSColor.controlAccentColor.cgColor
         }

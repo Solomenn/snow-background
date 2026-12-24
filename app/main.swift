@@ -660,6 +660,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let frame = NSRect(origin: .zero, size: screen.frame.size)
             if style == "lime" {
                 w.contentView = LimeSnowView(frame: frame)
+                if trick == 2 { w.contentView?.layer?.backgroundColor = NSColor(white: 1, alpha: 0.004).cgColor }
+                if trick == 3 { let d = CALayer(); d.frame = CGRect(x: frame.width / 2, y: frame.height / 2, width: 2, height: 2); d.backgroundColor = NSColor(white: 1, alpha: 0.02).cgColor; w.contentView?.layer?.addSublayer(d) }
+                if trick == 5 { w.level = .statusBar }
             } else if let device = device {
                 w.contentView = MetalSnowView(frame: frame, device: device)
             } else {

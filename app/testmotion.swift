@@ -19,14 +19,25 @@ extension AppDelegate {
                 print("数 \(name) 共走 \(testSteps) 步 屏幕里 \(on) 片 透明度 \(self.windows.first!.alphaValue) 露出来 \(self.windows.first!.occlusionState.contains(.visible)) 图层 \(v?.layer?.sublayers?.count ?? -1) 大小 \(v?.bounds.size ?? .zero) 旧窗口 \(self.leaving.count)")
             }
         }
-        step(2, "lime") { style("lime") }
-        for i in 1...6 { step(1.5, "t\(i)") {}; report("r\(i)") }
-        step(1, "ontop") { self.toggleOnTop(NSMenuItem()) }
-        for i in 7...8 { step(1.5, "t\(i)") {}; report("r\(i)") }
-        step(1, "back") { self.toggleOnTop(NSMenuItem()) }
-        step(2, "video") { style("video") }
-        step(4, "bing") { self.wall.setSource("bing") }
-        step(9, "next") { self.wall.next() }
+        for k in 0...5 {
+            step(3, "go\(k)") {
+                trick = k
+                if k == 0 {   // 原来的做法：没有淡入淡出
+                    self.style = "lime"; self.makeWindows(); self.player.pause(); self.startTimer()
+                } else { style("lime") }
+            }
+            step(2.5, "fix\(k)") {
+                let w = self.windows.first!
+                for _ in 0..<220 { (w.contentView as? LimeSnowView)?.step() }
+                if k == 1 { w.orderFrontRegardless() }
+                if k == 4 { w.contentView!.alphaValue = 0.99; w.contentView!.alphaValue = 1 }
+                if k == 5 { self.applyLevel(w); w.orderFrontRegardless() }
+            }
+            step(5, "see\(k)") { print("数 做法 \(k)：屏幕里 \((self.windows.first!.contentView as! LimeSnowView).flakes.filter { $0.y > 0 && $0.y < 1080 }.count) 片，层级 \(self.windows.first!.level.rawValue)") }
+            step(3, "off\(k)") { style("video") }
+        }
+        step(3, "bing") { self.wall.setSource("bing") }
+        step(14, "next") { self.wall.next() }
         step(5, "gallery") { self.openGallery() }
         step(6, "border") { print("数 存之前：\(self.libraryMenu().items[0].title)"); self.saveCurrentWall(); print("数 存之后：\(self.libraryMenu().items[0].title)") }
         step(3, "library") { self.gallery!.tabs.selectedSegment = 2; self.gallery!.switchPage() }
@@ -38,9 +49,9 @@ extension AppDelegate {
         step(3, "close") { key("w", 13); print("数 按 ⌘W 后窗口还开着吗：\(self.gallery!.window!.isVisible)") }
         step(2, "paste") {
             NSPasteboard.general.clearContents(); NSPasteboard.general.setString("test-key-123", forType: .string)
-            let t = Timer(timeInterval: 1.5, repeats: false) { _ in key("v", 9) }
+            let t = Timer(timeInterval: 8, repeats: false) { _ in key("v", 9) }
             RunLoop.main.add(t, forMode: .common)
-            let t2 = Timer(timeInterval: 2.5, repeats: false) { _ in NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+            let t2 = Timer(timeInterval: 11, repeats: false) { _ in NSApp.stopModal(withCode: .alertFirstButtonReturn) }
             RunLoop.main.add(t2, forMode: .common)
             print("数 ⌘V 粘贴进输入框得到：\(self.ask("Unsplash Access Key", "测试", "") ?? "nil")")
         }
@@ -49,4 +60,5 @@ extension AppDelegate {
 }
 
 var testSteps = 0
+var trick = 0
 var awake: NSObjectProtocol?
