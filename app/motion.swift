@@ -4,7 +4,7 @@ import AppKit
 import ImageIO
 
 enum Motion {
-    static var off: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var off: Bool { ProcessInfo.processInfo.environment["SNOW_TEST"] == nil && NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     // 开头快、越到后面越慢，停下来的时候很轻
     static let out = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
     // 开头慢、中间快、结尾慢，用在淡入淡出上

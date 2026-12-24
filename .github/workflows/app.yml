@@ -96,10 +96,16 @@ jobs:
           kill $PID || true
           cp ~/Library/Logs/DiagnosticReports/Snow* shots/ 2>/dev/null || true
           cat shots/switch-log.txt shots/motion-log.txt; ls f | wc -l
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: out
-          path: |
-            shots
-            f
+          # 每个 MARK 之后 2.2 秒内的截图缩小，打印进日志
+          python3 - <<'PY'
+          import re,os,subprocess,base64
+          fs=sorted(int(x[:-4]) for x in os.listdir('f'))
+          marks=[(int(a),b) for a,b in re.findall(r'MARK (\d+) (\w+)',open('shots/motion-log.txt').read())]
+          for t,name in marks:
+              for x in [x for x in fs if t-250<=x<=t+2200][:14]:
+                  o=f'/tmp/{x}.jpg'
+                  subprocess.run(['sips','-Z','480','-s','formatOptions','55',f'f/{x}.jpg','--out',o],stdout=subprocess.DEVNULL)
+                  print(f'FRAME {name} {x-t}')
+                  b=base64.b64encode(open(o,'rb').read()).decode()
+                  for k in range(0,len(b),2000): print('B64 '+b[k:k+2000])
+          PY
