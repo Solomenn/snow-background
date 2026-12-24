@@ -167,6 +167,44 @@ jobs:
           screencapture -x shots/dual-fixed-1.png shots/dual-fixed-2.png || true
           kill $VPID || true; sleep 2
           kill $PID || true; echo "(end)" >> shots/dual-log.txt; sleep 2
+          # 2d. 换壁纸来源：先给两块屏幕各设一张不同的图当作"自己的壁纸"，壁纸库里放一张测试图，
+          #     再让 App 一行一行点"壁纸"菜单（SNOW_TEST=switch），每步看两块屏幕的壁纸对不对；最后断开 Bing，截图看菜单写没写原因
+          cat > setown.swift <<'SWIFT'
+          import AppKit
+          func make(_ path: String, _ c: NSColor) -> URL {
+            let img = NSImage(size: NSSize(width: 64, height: 64)); img.lockFocus(); c.setFill(); NSRect(x: 0, y: 0, width: 64, height: 64).fill(); img.unlockFocus()
+            let url = URL(fileURLWithPath: path)
+            try! NSBitmapImageRep(data: img.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: url)
+            return url
+          }
+          let lib = NSHomeDirectory() + "/Pictures/雪花壁纸库"
+          try? FileManager.default.createDirectory(atPath: lib, withIntermediateDirectories: true)
+          _ = make(lib + "/测试图.png", .orange)
+          let own = [make("/tmp/own-1.png", .purple), make("/tmp/own-2.png", .brown)]
+          for (n, s) in NSScreen.screens.enumerated() { try! NSWorkspace.shared.setDesktopImageURL(own[n % 2], for: s, options: [:]) }
+          print("屏幕数：\(NSScreen.screens.count)")
+          SWIFT
+          defaults delete $D 2>/dev/null || true
+          ./vdisplay > /dev/null 2>&1 &
+          VPID=$!
+          sleep 5
+          swift setown.swift > shots/switch-own.txt 2>&1 || true
+          sleep 3
+          SNOW_TEST=switch $APP > shots/switch-log.txt 2>&1 &
+          PID=$!
+          sleep 105
+          kill $PID || true; echo "(end)" >> shots/switch-log.txt; sleep 2
+          kill $VPID || true; sleep 2
+          sudo sh -c 'echo "127.0.0.1 www.bing.com" >> /etc/hosts'
+          rm -f "$HOME/Library/Application Support/Snow"/bing-*.jpg
+          defaults write $D wallSource bing
+          SNOW_OPEN_MENU=wall $APP > shots/offline-log.txt 2>&1 &
+          PID=$!; sleep 6; screencapture -x shots/offline.png; kill $PID || true
+          echo "(end)" >> shots/offline-log.txt
+          sudo sed -i '' '/www.bing.com/d' /etc/hosts
+          defaults delete $D 2>/dev/null || true
+          defaults write $D wallSource bing
+          sleep 2
           # 3. "Bing 每日壁纸"窗口：打开、等缩略图，截图；然后下载第 2 张、把第 3 张设为壁纸，再截图，列出壁纸库
           SNOW_OPEN_GALLERY=1 SNOW_TEST=gallery $APP > shots/gallery-log.txt 2>&1 &
           PID=$!

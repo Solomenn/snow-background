@@ -311,21 +311,90 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
+        if env["SNOW_TEST"] == "switch" { testSwitch() }
         // 视频雪：每秒 48 次检查（视频每秒 24 帧，每帧检查两次）：视频有新的一帧，就把它变成雪，交给每个窗口去画
         // 青柠起始页的雪：每秒 60 次，每个窗口里的雪花走一帧
         startTimer()
+    }
+
+    // 只在测试时用：SNOW_TEST=switch → 像用户一样一行一行点"壁纸"菜单，每步等几秒，看每块屏幕的壁纸对不对，打印"通过"或"没通过"
+    func testSwitch() {
+        func now() -> [String] { NSScreen.screens.map { NSWorkspace.shared.desktopImageURL(for: $0)?.path ?? "" } }
+        func isBing() -> Bool { now().allSatisfy { $0.contains("/bing-") } }
+        func last() -> String { wallMenu.items.last?.title ?? "" }
+        func click(_ title: String) {
+            refreshWallMenu()
+            wallMenu.performActionForItem(at: wallMenu.indexOfItem(withTitle: title))
+        }
+        func check(_ what: String, _ ok: Bool) {
+            let names: [String] = now().map { ($0 as NSString).lastPathComponent }
+            print("\(ok ? "通过" : "没通过")：\(what)　现在：\(names)")
+        }
+        // 上一步之后再等 wait 秒，做 f
+        var at: Double = 0
+        func step(_ wait: Double, _ f: @escaping () -> Void) {
+            at += wait
+            DispatchQueue.main.asyncAfter(deadline: .now() + at, execute: f)
+        }
+        let own: [String] = now()
+        let bing = "每天一张 Bing 壁纸", off = "不自动换（用我自己的壁纸）"
+        let lib: String = wall.library.appendingPathComponent("测试图.png").path
+        print("自己的壁纸：\(own)")
+        step(2) { self.wall.pin(lib) }
+        step(3) {
+            check("来源是不自动换时，设为壁纸并固定", now().allSatisfy { $0 == lib })
+            click("固定这张")
+        }
+        step(3) {
+            check("取消固定 → 每块屏幕换回自己的壁纸", now() == own)
+            self.wall.pin(lib)
+        }
+        step(3) {
+            click(bing)
+            check("开始取图 → 菜单最后一行是：\(last())", last() == "正在取图…")
+        }
+        step(20) {
+            check("固定着时选 Bing → 取消固定并换成 Bing", self.wall.pinned.isEmpty && isBing())
+            click("固定这张")
+        }
+        step(3) { click(off) }
+        step(3) {
+            check("固定着时选不自动换 → 每块屏幕换回自己的壁纸", self.wall.pinned.isEmpty && now() == own)
+            for p in self.wall.pictures(in: self.wall.dir.path) where p.contains("/bing-") { try? FileManager.default.removeItem(atPath: p) }
+            click(bing)
+            click(off)
+        }
+        step(20) {
+            check("下载途中选不自动换 → 下载完还是自己的壁纸", now() == own)
+            click(bing)
+            click("换一张")
+        }
+        step(25) {
+            check("下载途中点换一张 → 用的是往前一天那张", self.wall.bingIdx == 1 && !self.wall.loading && isBing())
+            click(off)
+            try? FileManager.default.removeItem(atPath: lib)
+        }
+        step(3) {
+            click("每天从壁纸库换一张")
+            check("壁纸库是空的 → 菜单最后一行是：\(last())", last().contains("壁纸库里还没有图片"))
+            click(off)
+        }
+        step(3) {
+            check("换来源后旧的原因清掉", self.wall.error.isEmpty && now() == own)
+            print("测完了")
+        }
     }
 
     // 每次点开菜单前，按现在的设置重新画"壁纸"子菜单（打勾的来源、文件夹名、Bing 今天的图片说明）
     func menuWillOpen(_ menu: NSMenu) { refreshWallMenu() }
 
     // "壁纸"子菜单（从上到下）：
-    //   四选一，选中的打勾：不自动换（用我自己的壁纸） / 每天一张 Bing 壁纸 / 每天从壁纸库换一张 / 每天从文件夹换一张
+    //   五选一，选中的打勾；固定着的时候点其中一行 → 取消固定，马上换：不自动换（用我自己的壁纸） / 每天一张 Bing 壁纸 / 每天一张 Unsplash 图片（按关键词） / 每天从壁纸库换一张 / 每天从文件夹换一张
     //   固定这张（固定着就打勾）、换一张、选择文件夹…（后面写着现在选的文件夹名）
     //   每日壁纸…：打开一个窗口，分 Bing / Unsplash / 收藏 三页，每张一格缩略图，可以单独存进壁纸库、设为壁纸（见 gallery.swift）
     //   壁纸库 ▸：上面是"收藏当前壁纸""在访达中显示"；
     //            下面库里每张图一行（缩略图 + 文件名，固定着的那张打勾），点一行 → 换成它并固定
-    //   Bing 模式下最后一行灰字：今天这张图的说明
+    //   最后几行灰字：正在取图 → "正在取图…"；没换成 → 原因；Bing → 今天这张图的说明
     func refreshWallMenu() {
         wallMenu.removeAllItems()
         for (key, title) in [("off", "不自动换（用我自己的壁纸）"), ("bing", "每天一张 Bing 壁纸"), ("unsplash", "每天一张 Unsplash 图片（按关键词）"), ("library", "每天从壁纸库换一张"), ("folder", "每天从文件夹换一张")] {
@@ -362,16 +431,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let libItem = NSMenuItem(title: "壁纸库", action: nil, keyEquivalent: "")
         libItem.submenu = libraryMenu()
         wallMenu.addItem(libItem)
-        // 最后几行灰字：Bing → 今天这张图的说明；Unsplash → 摄影师（点它打开摄影师主页）；取图出错 → 为什么
+        // 最后几行灰字：正在取图 → 只写"正在取图…"；取完了：Bing → 今天这张图的说明；Unsplash → 摄影师（点它打开摄影师主页）；没换成 → 为什么
         var notes: [NSMenuItem] = []
-        if wall.pinned.isEmpty && wall.source == "bing" && !wall.credit.isEmpty {
+        if wall.loading {
+            let c = NSMenuItem(title: "正在取图…", action: nil, keyEquivalent: ""); c.isEnabled = false; notes.append(c)
+        }
+        if !wall.loading && wall.pinned.isEmpty && wall.source == "bing" && !wall.credit.isEmpty {
             let c = NSMenuItem(title: wall.credit, action: nil, keyEquivalent: ""); c.isEnabled = false; notes.append(c)
         }
-        if wall.pinned.isEmpty && wall.source == "unsplash" && !wall.unsplashCredit.isEmpty {
+        if !wall.loading && wall.pinned.isEmpty && wall.source == "unsplash" && !wall.unsplashCredit.isEmpty {
             let c = NSMenuItem(title: "摄影师：\(wall.unsplashCredit) / Unsplash", action: #selector(openPhotographer), keyEquivalent: "")
             c.target = self; notes.append(c)
         }
-        if !wall.error.isEmpty && wall.source != "off" {
+        if !wall.loading && !wall.error.isEmpty {
             let c = NSMenuItem(title: wall.error, action: nil, keyEquivalent: ""); c.isEnabled = false; notes.append(c)
         }
         if !notes.isEmpty { wallMenu.addItem(.separator()); notes.forEach { wallMenu.addItem($0) } }
@@ -450,7 +522,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func pickWallSource(_ sender: NSMenuItem) {
         let s = sender.representedObject as? String ?? "off"
         // 选"每天从文件夹换一张"但还没选过文件夹 → 先弹出选文件夹的窗口
-        if s == "folder" && wall.folder.isEmpty { chooseWallFolder(); if wall.folder.isEmpty { return } }
+        if s == "folder" && wall.folder.isEmpty { chooseWallFolder(); return }
         // 选 Unsplash 但还没填 Access Key → 先弹出填 Key 的框
         if s == "unsplash" && wall.unsplashKey.isEmpty { askKey(); if wall.unsplashKey.isEmpty { return } }
         wall.setSource(s)
@@ -467,7 +539,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         wall.setFolder(url.path)
-        if wall.source != "folder" { wall.setSource("folder") }
+        wall.setSource("folder")
         refreshWallMenu()
     }
 
