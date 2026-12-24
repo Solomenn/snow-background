@@ -239,7 +239,7 @@ jobs:
           sleep 10; screencapture -x shots/ugallery.png
           ls -la "$LIB" > shots/ugallery-files.txt 2>&1
           kill $PID || true; echo "(end)" >> shots/ugallery-log.txt; sleep 2
-          # 3c. 收藏页：打开后截图，看壁纸库里每张图是不是一格
+          # 3c. 壁纸库页：打开后截图，看壁纸库里每张图是不是一格
           SNOW_OPEN_GALLERY=1 SNOW_GALLERY_PAGE=2 $APP > shots/fav-log.txt 2>&1 &
           PID=$!
           sleep 8; screencapture -x shots/fav.png

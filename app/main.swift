@@ -117,6 +117,13 @@ final class LimeSnowView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.isOpaque = false
+        // 视图正中间放一个 2×2 点、不透明度 0.02、眼睛看不出来的白点。
+        //   刚开始所有雪花都在窗口上面，窗口里什么都没有；窗口放在桌面那一层时，macOS 会从此一直不画这个窗口，雪落下来了也看不见
+        //   有了这个白点，窗口里一开始就有东西，雪就能正常显示
+        let dot = CALayer()
+        dot.frame = CGRect(x: frame.width / 2, y: frame.height / 2, width: 2, height: 2)
+        dot.backgroundColor = NSColor(white: 1, alpha: 0.02).cgColor
+        layer?.addSublayer(dot)
         reset()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -170,6 +177,8 @@ final class LimeSnowView: NSView {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var windows: [NSWindow] = []
+    // 换雪的样式时正在淡出的旧窗口：淡出的时候里面的雪还在落，淡完就关掉；平时是空的
+    var leaving: [NSWindow] = []
     var player: AVPlayer!
     var output: AVPlayerItemVideoOutput!
     var timer: Timer?
@@ -224,6 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(NSMenuItem(title: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
 
+        makeKeyMenu()
         // 打开 App 包里的 snow.mp4，静音，播完从头再播
         let url = Bundle.main.url(forResource: "snow", withExtension: "mp4")!
         let item = AVPlayerItem(url: url)
@@ -241,7 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if self?.playing == true && self?.style == "video" { self?.player.play() }
         }
 
-        makeWindows()
+        makeWindows(fade: true)
         // 壁纸：启动时按设置换一次；之后每 10 分钟、电脑醒来时再看一次（过了 0 点就换成新的一天那张）
         // 壁纸有变化（换了、固定了、取消固定了）→ 菜单重画；"每日壁纸"窗口开着的话，格子也重排（边框、图钉跟着变）
         wall.onChange = { [weak self] in
@@ -287,7 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 m.popUp(positioning: nil, at: NSPoint(x: s.frame.maxX - 420, y: s.frame.maxY - 40), in: nil)
             }
         }
-        // 只在测试时用：SNOW_OPEN_GALLERY=1 → 启动时打开"每日壁纸"窗口（SNOW_GALLERY_PAGE=1 → 打开 Unsplash 页，=2 → 打开收藏页）；
+        // 只在测试时用：SNOW_OPEN_GALLERY=1 → 启动时打开"每日壁纸"窗口（SNOW_GALLERY_PAGE=1 → 打开 Unsplash 页，=2 → 打开壁纸库页）；
         //   再加 SNOW_TEST=gallery → 列表取到后，下载第 2 张、把第 3 张设为壁纸
         if env["SNOW_OPEN_GALLERY"] == "1" {
             if gallery == nil { gallery = GalleryWindow(wall: wall) }
@@ -385,14 +395,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // 让快捷键起作用的菜单：这个 App 不在屏幕顶上显示自己的菜单，但输入框的 ⌘X ⌘C ⌘V ⌘A ⌘Z 和窗口的 ⌘W ⌘M 都要靠它才有用
+    func makeKeyMenu() {
+        let edit = NSMenu(title: "编辑"), win = NSMenu(title: "窗口")
+        edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        win.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        win.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        let bar = NSMenu()
+        for m in [NSMenu(title: "雪花"), edit, win] {
+            let it = NSMenuItem(title: m.title, action: nil, keyEquivalent: "")
+            it.submenu = m
+            bar.addItem(it)
+        }
+        NSApp.mainMenu = bar
+    }
+
     // 每次点开菜单前，按现在的设置重新画"壁纸"子菜单（打勾的来源、文件夹名、Bing 今天的图片说明）
     func menuWillOpen(_ menu: NSMenu) { refreshWallMenu() }
 
     // "壁纸"子菜单（从上到下）：
     //   五选一，选中的打勾；固定着的时候点其中一行 → 取消固定，马上换：不自动换（用我自己的壁纸） / 每天一张 Bing 壁纸 / 每天一张 Unsplash 图片（按关键词） / 每天从壁纸库换一张 / 每天从文件夹换一张
     //   固定这张（固定着就打勾）、换一张、选择文件夹…（后面写着现在选的文件夹名）
-    //   每日壁纸…：打开一个窗口，分 Bing / Unsplash / 收藏 三页，每张一格缩略图，可以单独存进壁纸库、设为壁纸（见 gallery.swift）
-    //   壁纸库 ▸：上面是"收藏当前壁纸""在访达中显示"；
+    //   每日壁纸…：打开一个窗口，分 Bing / Unsplash / 壁纸库 三页，每张一格缩略图，可以单独存进壁纸库、设为壁纸（见 gallery.swift）
+    //   壁纸库 ▸：上面是"把当前壁纸存进壁纸库"（已经在里面 → 变成灰字"当前壁纸已在壁纸库里"）、"在访达中显示"；
     //            下面库里每张图一行（缩略图 + 文件名，固定着的那张打勾），点一行 → 换成它并固定
     //   最后几行灰字：正在取图 → "正在取图…"；没换成 → 原因；Bing → 今天这张图的说明
     func refreshWallMenu() {
@@ -436,10 +466,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if wall.loading {
             let c = NSMenuItem(title: "正在取图…", action: nil, keyEquivalent: ""); c.isEnabled = false; notes.append(c)
         }
-        if !wall.loading && wall.pinned.isEmpty && wall.source == "bing" && !wall.credit.isEmpty {
+        if !wall.loading && wall.pinned.isEmpty && wall.source == "bing" && wall.error.isEmpty && !wall.credit.isEmpty {
             let c = NSMenuItem(title: wall.credit, action: nil, keyEquivalent: ""); c.isEnabled = false; notes.append(c)
         }
-        if !wall.loading && wall.pinned.isEmpty && wall.source == "unsplash" && !wall.unsplashCredit.isEmpty {
+        if !wall.loading && wall.pinned.isEmpty && wall.source == "unsplash" && wall.error.isEmpty && !wall.unsplashCredit.isEmpty {
             let c = NSMenuItem(title: "摄影师：\(wall.unsplashCredit) / Unsplash", action: #selector(openPhotographer), keyEquivalent: "")
             c.target = self; notes.append(c)
         }
@@ -449,14 +479,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !notes.isEmpty { wallMenu.addItem(.separator()); notes.forEach { wallMenu.addItem($0) } }
     }
 
-    // "壁纸库"子菜单：最上面两行是"收藏当前壁纸""在访达中显示"（图多时也一直看得到），
+    // "壁纸库"子菜单：最上面两行是"把当前壁纸存进壁纸库"（已经在里面 → 灰字"当前壁纸已在壁纸库里"）、"在访达中显示"（图多时也一直看得到），
     // 下面库里每张图一行（缩略图 + 文件名，按名字顺序，固定着的那张打勾）
     func libraryMenu() -> NSMenu {
         let m = NSMenu()
-        for (title, sel) in [("收藏当前壁纸", #selector(saveCurrentWall)), ("在访达中显示", #selector(revealLibrary))] {
+        for (title, sel) in [(wall.currentSaved ? "当前壁纸已在壁纸库里" : "把当前壁纸存进壁纸库", #selector(saveCurrentWall)), ("在访达中显示", #selector(revealLibrary))] {
             let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
             it.target = self
-            if sel == #selector(saveCurrentWall) && wall.current.isEmpty { it.action = nil }
+            if sel == #selector(saveCurrentWall) && (wall.currentSaved || wall.currentLibraryFile == nil) { it.action = nil }
             m.addItem(it)
         }
         m.addItem(.separator())
@@ -559,7 +589,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // 点"雪的样式"里的一行时调用：记下新样式，存起来，按新样式重新开窗口；
-    //   新样式是视频雪且雪没被挡住 → 接着播视频；新样式是青柠起始页的雪 → 视频暂停
+    //   新样式是视频雪且雪没被挡住 → 接着播视频；新样式是青柠起始页的雪 → 旧窗口淡出完，视频暂停
     //   然后按新样式重开计时器（视频雪每秒 48 次，青柠起始页的雪每秒 60 次）
     @objc func pickStyle(_ sender: NSMenuItem) {
         let s = sender.representedObject as? String ?? "video"
@@ -567,12 +597,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         style = s
         UserDefaults.standard.set(style, forKey: "snowStyle")
         refreshStyleMenu()
-        makeWindows()
+        makeWindows(fade: true)
         if style == "video" {
             if playing { player.play() }
             if let b = lastBuffer { show(snowImage(from: b, gain: gain)) }
-        } else {
-            player.pause()
         }
         if playing { startTimer() }
     }
@@ -584,12 +612,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let b = lastBuffer { show(snowImage(from: b, gain: gain)) }
     }
 
-    // 点"显示在所有窗口前面"时调用：在"只在桌面背景上"和"所有窗口前面"之间切换，存起来，马上改所有窗口的层级
+    // 点"显示在所有窗口前面"时调用：在"只在桌面背景上"和"所有窗口前面"之间切换，存起来；雪先淡出，改好所有窗口的层级，再淡入
     @objc func toggleOnTop(_ sender: NSMenuItem) {
         onTop.toggle()
         UserDefaults.standard.set(onTop, forKey: "onTop")
         topItem.state = onTop ? .on : .off
-        windows.forEach { applyLevel($0); $0.orderFrontRegardless() }
+        Motion.fade(windows, to: 0, 0.25) { [weak self] in
+            guard let self = self else { return }
+            self.windows.forEach { self.applyLevel($0); $0.orderFrontRegardless() }
+            Motion.fade(self.windows, to: 1, 0.5)
+        }
     }
 
     // 窗口放在哪一层：
@@ -606,8 +638,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // 每块屏幕开一个窗口：无边框、透明、鼠标点穿，层级按 onTop 决定，所有桌面空间都显示
-    func makeWindows() {
-        windows.forEach { $0.orderOut(nil) }
+    //   fade = true（刚打开 App、换雪的样式）→ 新窗口淡入，旧窗口淡出后关掉
+    //     换成青柠起始页的雪 → 旧窗口用 6 秒慢慢淡出，因为新雪要几秒才从顶上落下来；换成视频雪 → 0.9 秒
+    //   fade = false（接上或拔掉显示器、改分辨率）→ 旧窗口马上关掉，新窗口马上出现
+    func makeWindows(fade: Bool = false) {
+        let old = windows
+        if fade {
+            leaving += old
+            Motion.fade(old, to: 0, style == "lime" ? 6 : 0.9) { [weak self] in
+                old.forEach { $0.orderOut(nil) }
+                guard let self = self else { return }
+                self.leaving.removeAll { w in old.contains { $0 === w } }
+                if self.style == "lime" { self.player.pause() }
+            }
+        } else {
+            (old + leaving).forEach { $0.orderOut(nil) }
+            leaving = []
+        }
         windows = NSScreen.screens.map { screen in
             let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
             w.isOpaque = false
@@ -625,9 +672,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 w.contentView = ImageSnowView(frame: frame)
             }
             w.setFrame(screen.frame, display: true)
+            if fade { w.contentView?.alphaValue = 0 }
             w.orderFrontRegardless()
             return w
         }
+        if fade { Motion.fade(windows, to: 1, 0.9) }
     }
 
     // 每块屏幕的壁纸不是该显示的那张 → 补设（见 wallpaper.swift 的 syncScreens）
@@ -660,11 +709,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // 计时器每响一次：青柠起始页的雪 → 每个窗口里的雪花走一帧；视频雪 → 看视频有没有新的一帧
+    //   换样式、旧窗口还在淡出时，两种雪都走
     func tick() {
-        if style == "lime" {
-            for w in windows { (w.contentView as? LimeSnowView)?.step() }
-            return
-        }
+        for w in windows + leaving { (w.contentView as? LimeSnowView)?.step() }
+        if style == "lime" && leaving.isEmpty { return }
         let t = output.itemTime(forHostTime: CACurrentMediaTime())
         guard output.hasNewPixelBuffer(forItemTime: t),
               let buffer = output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) else { return }
@@ -674,7 +722,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // 把一帧雪交给每个窗口去画
     func show(_ snow: CIImage) {
-        for w in windows {
+        for w in windows + leaving {
             if let v = w.contentView as? MetalSnowView { v.image = snow; v.needsDisplay = true }
             if let v = w.contentView as? ImageSnowView { v.image = snow }
         }

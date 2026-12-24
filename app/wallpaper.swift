@@ -348,24 +348,32 @@ final class Wallpaper {
         s.replacingOccurrences(of: "[/:\\\\]", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
     }
 
-    // 把现在的壁纸收藏进壁纸库
-    //   Bing 的图 → 名字是"Bing 日期 标题.jpg"，例：Bing 2026-12-20 哈姆诺伊上空的北极光，挪威.jpg
-    //   别的图 → 用原来的文件名；库里已经有同名的就不再存
-    func saveCurrent() {
-        guard !current.isEmpty, FileManager.default.fileExists(atPath: current) else { return }
-        let src = URL(fileURLWithPath: current)
-        var name = src.lastPathComponent
-        if src.deletingLastPathComponent().path == dir.path, name.hasPrefix("unsplash-") {
-            name = safe("Unsplash \(today()) \(unsplashCredit)") + ".jpg"
-        }
+    // Unsplash 的一张图存进壁纸库时叫什么，例：Unsplash 2026-12-20 Piotr Krzeslak abc123.jpg（菜单和"每日壁纸"窗口都用这个名字）
+    func libraryFile(for s: UnsplashShot) -> URL {
+        library.appendingPathComponent(safe("Unsplash \(s.date) \(s.name) \(s.id)") + ".jpg")
+    }
+    // 现在的壁纸存进壁纸库时放在哪；现在没有壁纸记录、或者文件已经不在了 → nil
+    //   已经是壁纸库里的图 → 就是它自己
+    //   Unsplash 的图 → 见 libraryFile(for:)；Bing 的图 → 名字是"Bing 日期 标题.jpg"，例：Bing 2026-12-20 哈姆诺伊上空的北极光，挪威.jpg
+    //   别的图 → 用原来的文件名
+    var currentLibraryFile: URL? {
+        guard !current.isEmpty, FileManager.default.fileExists(atPath: current) else { return nil }
+        let src = URL(fileURLWithPath: current), name = src.lastPathComponent
+        if src.deletingLastPathComponent().path == library.path { return src }
+        if let s = unsplashHistory().first(where: { $0.file == current }) { return libraryFile(for: s) }
         if src.deletingLastPathComponent().path == dir.path, name.hasPrefix("bing-") {
-            let date = String(name.dropFirst(5).prefix(10))
             let title = credit.components(separatedBy: " (©").first ?? ""
-            name = safe("Bing \(date) \(title)") + ".jpg"
+            return library.appendingPathComponent(safe("Bing \(name.dropFirst(5).prefix(10)) \(title)") + ".jpg")
         }
-        let dst = library.appendingPathComponent(name)
-        if !FileManager.default.fileExists(atPath: dst.path) { try? FileManager.default.copyItem(at: src, to: dst) }
-        print("已收藏到壁纸库：\(dst.path)")
+        return library.appendingPathComponent(name)
+    }
+    // 现在的壁纸是不是已经在壁纸库里
+    var currentSaved: Bool { currentLibraryFile.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+    // 把现在的壁纸存进壁纸库；已经在里面 → 不再存
+    func saveCurrent() {
+        guard let dst = currentLibraryFile, !currentSaved else { return }
+        do { try FileManager.default.copyItem(at: URL(fileURLWithPath: current), to: dst); print("已存进壁纸库：\(dst.path)") }
+        catch { print("存进壁纸库失败：\(error.localizedDescription)") }
         onChange?()
     }
 
@@ -440,8 +448,9 @@ final class Wallpaper {
         return fixed
     }
 
-    // 把 url 指向的图片设成一块屏幕的桌面壁纸（等比例放大铺满，多出来的裁掉）；设成了返回 true
+    // 把 url 指向的图片设成一块屏幕的桌面壁纸（等比例放大铺满，多出来的裁掉），旧壁纸慢慢融成新壁纸；设成了返回 true
     private func set(_ url: URL, on screen: NSScreen) -> Bool {
+        WallpaperFade.cover(screen, changingTo: url)
         do {
             try NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: [
                 .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
