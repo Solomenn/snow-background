@@ -58,7 +58,8 @@ jobs:
           mkdir -p f
           SNOW_TEST=motion $APP > shots/motion-log.txt 2>&1 &
           PID=$!
-          END=$((SECONDS+140))
+          (while ! grep -q 'MARK.* paste' shots/motion-log.txt; do sleep 1; done; sleep 6; sample $PID 2 -file /tmp/s2.txt >/dev/null 2>&1; sed -n '/Call graph/,/^$/p' /tmp/s2.txt | sed 's/^[ +!:|]*//' | head -160 | tail -75 | cut -c1-140 > /tmp/s3.txt) &
+          END=$((SECONDS+210))
           while [ $SECONDS -lt $END ] && ! grep -q "MARK.* end" shots/motion-log.txt; do screencapture -x -t jpg f/$(perl -MTime::HiRes=time -e 'printf "%d", time*1000').jpg || true; done
           if kill -0 $PID 2>/dev/null; then echo "App 还活着"; sample $PID 2 -file /tmp/s.txt >/dev/null 2>&1 || true; sed -n '/Call graph/,/^$/p' /tmp/s.txt | tail -45; kill $PID || true; else echo "App 已经没了"; fi
           sleep 8
@@ -67,14 +68,14 @@ jobs:
           t=open(sys.argv[1]).read().split('\n',1)[1]; j=json.loads(t); print('崩溃',j.get('exception'),j.get('asi'))
           for f in j['threads'][j['faultingThread']]['frames'][:25]: print('  ',j['usedImages'][f['imageIndex']].get('name'),f.get('symbol'))
           " "$c"; done
-          cat shots/motion-log.txt
+          cat shots/motion-log.txt; echo 打开输入框时; cat /tmp/s3.txt || true
           # 每个 MARK 之后 2.2 秒内的截图缩小，打印进日志
           python3 - <<'PY'
           import re,os,subprocess,base64
           fs=sorted(int(x[:-4]) for x in os.listdir('f'))
           marks=[(int(a),b) for a,b in re.findall(r'MARK (\d+) (\w+)',open('shots/motion-log.txt').read())]
           for t,name in marks:
-              for x in ([x for x in fs if t<=x<=t+2500][:1]+([x for x in fs if t+28000<=x<=t+36000][::6]) if name in ('see','paste') else [x for x in fs if t<=x<=t+4500][:21] if name=='next' else [x for x in fs if t+1300<=x<=t+2900][-1:] if name=='library' else []):
+              for x in ([x for x in fs if x>=t-1500][:1] if name=='pasted' else []):
                   o=f'/tmp/{x}.jpg'
                   subprocess.run(['sips','-Z',('360' if name=='next' else '800'),'-s','formatOptions','55',f'f/{x}.jpg','--out',o],stdout=subprocess.DEVNULL)
                   print(f'FRAME {name} {x-t}')

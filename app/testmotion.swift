@@ -34,14 +34,18 @@ extension AppDelegate {
                 let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: NSApp.modalWindow?.windowNumber ?? 0, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!
                 NSApp.sendEvent(e)
             }
-            later(30) { state("按 ⌘V 之前"); cmd("v", 9); state("按 ⌘V 之后") }
-            later(33) {   // 对照：没有"编辑"菜单时再按一次
-                let m = NSApp.mainMenu; NSApp.mainMenu = nil
-                cmd("a", 0); cmd("v", 9); state("去掉菜单后再按 ⌘V"); NSApp.mainMenu = m
+            var ready = 0
+            let t = Timer(timeInterval: 0.5, repeats: true) { t in
+                guard let w = NSApp.modalWindow, w.isVisible else { return }
+                ready += 1
+                if ready == 6 { state("打开 3 秒后"); if !w.isKeyWindow { NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil) } }
+                if ready == 10 { state("按 ⌘V 之前"); cmd("v", 9); state("按 ⌘V 之后") }
+                if ready == 14 { let m = NSApp.mainMenu; NSApp.mainMenu = nil; cmd("v", 9); state("去掉菜单后再按一次 ⌘V"); NSApp.mainMenu = m }
+                if ready == 18 { t.invalidate(); NSApp.stopModal(withCode: .alertFirstButtonReturn) }
             }
-            later(36) { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+            RunLoop.main.add(t, forMode: .common)
         }
-        step(50, "pasted") {}
+        step(30, "pasted") {}
         step(4, "end") {}
     }
 }
