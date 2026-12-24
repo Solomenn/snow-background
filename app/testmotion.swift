@@ -26,14 +26,22 @@ extension AppDelegate {
             func later(_ s: Double, _ f: @escaping () -> Void) { RunLoop.main.add(Timer(timeInterval: s, repeats: false) { _ in f() }, forMode: .common) }
             NSPasteboard.general.clearContents(); NSPasteboard.general.setString("test-key-123", forType: .string)
             later(0.2) { let a = Date(); let v = self.ask("Unsplash Access Key", "测试", ""); print("数 ⌘V 粘贴进输入框得到：\(v ?? "nil") 用时 \(Date().timeIntervalSince(a))") }
-            later(12) {
-                print("数 输入框开着：\(NSApp.modalWindow != nil)")
-                let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: NSApp.modalWindow?.windowNumber ?? 0, context: nil, characters: "v", charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9)!
+            func state(_ n: String) {
+                let w = NSApp.modalWindow
+                print("数 \(n)：App 在最前 \(NSApp.isActive)，输入框窗口开着 \(w?.isVisible ?? false)，是键盘窗口 \(w?.isKeyWindow ?? false)，光标在 \(w?.firstResponder.map { String(describing: type(of: $0)) } ?? "无")，字 \((w?.firstResponder as? NSText)?.string ?? "-")")
+            }
+            func cmd(_ c: String, _ code: UInt16) {
+                let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: NSApp.modalWindow?.windowNumber ?? 0, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!
                 NSApp.sendEvent(e)
             }
-            later(15) { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
+            later(30) { state("按 ⌘V 之前"); cmd("v", 9); state("按 ⌘V 之后") }
+            later(33) {   // 对照：没有"编辑"菜单时再按一次
+                let m = NSApp.mainMenu; NSApp.mainMenu = nil
+                cmd("a", 0); cmd("v", 9); state("去掉菜单后再按 ⌘V"); NSApp.mainMenu = m
+            }
+            later(36) { NSApp.stopModal(withCode: .alertFirstButtonReturn) }
         }
-        step(22, "pasted") {}
+        step(50, "pasted") {}
         step(4, "end") {}
     }
 }
