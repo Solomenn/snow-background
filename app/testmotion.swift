@@ -12,16 +12,22 @@ extension AppDelegate {
         }
         func style(_ s: String) { let i = NSMenuItem(); i.representedObject = s; pickStyle(i) }
         print("减弱动态效果 \(Motion.off)")
-        func slow(_ k: Float) { self.gallery!.window!.contentView!.layer!.speed = k }
+        func report(_ name: String) {
+            step(0.5, name) {
+                let v = self.windows.first!.contentView as? LimeSnowView
+                let on = v?.flakes.filter { $0.y > 0 && $0.y < v!.bounds.height }.count ?? -1
+                print("数 \(name) 共走 \(testSteps) 步 屏幕里 \(on) 片 透明度 \(self.windows.first!.alphaValue) 露出来 \(self.windows.first!.occlusionState.contains(.visible)) 图层 \(v?.layer?.sublayers?.count ?? -1) 大小 \(v?.bounds.size ?? .zero) 旧窗口 \(self.leaving.count)")
+            }
+        }
         step(2, "lime") { style("lime") }
-        step(8, "video") { style("video") }
-        step(3, "gallery") { self.openGallery() }
-        step(6, "fav") { self.gallery!.tabs.selectedSegment = 2; self.gallery!.switchPage() }
-        step(4, "bingpage") { self.gallery!.tabs.selectedSegment = 0; self.gallery!.switchPage() }
-        step(6, "hover") { (self.gallery!.grid.subviews[0].subviews[0] as! ThumbView).hover(true) }
-        step(5, "save") { self.gallery!.download(index: 4, thenSet: true) }
-        step(3, "saved") {}
-        step(3, "glow") { (self.gallery!.grid.subviews[2].subviews[3] as! IconButton).hover(true) }
+        for i in 1...8 { step(1.5, "t\(i)") {}; report("r\(i)") }
+        step(1, "ontop") { self.toggleOnTop(NSMenuItem()) }
+        for i in 9...12 { step(1.5, "t\(i)") {}; report("r\(i)") }
+        step(1, "awake") { awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "x"); self.toggleOnTop(NSMenuItem()) }
+        for i in 13...16 { step(1.5, "t\(i)") {}; report("r\(i)") }
         step(4, "end") {}
     }
 }
+
+var testSteps = 0
+var awake: NSObjectProtocol?

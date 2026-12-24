@@ -684,6 +684,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // 计时器每响一次：青柠起始页的雪 → 每个窗口里的雪花走一帧；视频雪 → 看视频有没有新的一帧
     //   换样式、旧窗口还在淡出时，两种雪都走
     func tick() {
+        testSteps += 1 // TESTONLY
         for w in windows + leaving { (w.contentView as? LimeSnowView)?.step() }
         if style == "lime" && leaving.isEmpty { return }
         let t = output.itemTime(forHostTime: CACurrentMediaTime())
