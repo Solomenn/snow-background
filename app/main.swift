@@ -226,6 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(NSMenuItem(title: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
 
+        makeKeyMenu()
         // 打开 App 包里的 snow.mp4，静音，播完从头再播
         let url = Bundle.main.url(forResource: "snow", withExtension: "mp4")!
         let item = AVPlayerItem(url: url)
@@ -289,7 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 m.popUp(positioning: nil, at: NSPoint(x: s.frame.maxX - 420, y: s.frame.maxY - 40), in: nil)
             }
         }
-        // 只在测试时用：SNOW_OPEN_GALLERY=1 → 启动时打开"每日壁纸"窗口（SNOW_GALLERY_PAGE=1 → 打开 Unsplash 页，=2 → 打开收藏页）；
+        // 只在测试时用：SNOW_OPEN_GALLERY=1 → 启动时打开"每日壁纸"窗口（SNOW_GALLERY_PAGE=1 → 打开 Unsplash 页，=2 → 打开壁纸库页）；
         //   再加 SNOW_TEST=gallery → 列表取到后，下载第 2 张、把第 3 张设为壁纸
         if env["SNOW_OPEN_GALLERY"] == "1" {
             if gallery == nil { gallery = GalleryWindow(wall: wall) }
@@ -388,14 +389,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // 让快捷键起作用的菜单：这个 App 不在屏幕顶上显示自己的菜单，但输入框的 ⌘X ⌘C ⌘V ⌘A ⌘Z 和窗口的 ⌘W ⌘M 都要靠它才有用
+    func makeKeyMenu() {
+        let edit = NSMenu(title: "编辑"), win = NSMenu(title: "窗口")
+        edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        win.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        win.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        let bar = NSMenu()
+        for m in [NSMenu(title: "雪花"), edit, win] {
+            let it = NSMenuItem(title: m.title, action: nil, keyEquivalent: "")
+            it.submenu = m
+            bar.addItem(it)
+        }
+        NSApp.mainMenu = bar
+    }
+
     // 每次点开菜单前，按现在的设置重新画"壁纸"子菜单（打勾的来源、文件夹名、Bing 今天的图片说明）
     func menuWillOpen(_ menu: NSMenu) { refreshWallMenu() }
 
     // "壁纸"子菜单（从上到下）：
     //   五选一，选中的打勾；固定着的时候点其中一行 → 取消固定，马上换：不自动换（用我自己的壁纸） / 每天一张 Bing 壁纸 / 每天一张 Unsplash 图片（按关键词） / 每天从壁纸库换一张 / 每天从文件夹换一张
     //   固定这张（固定着就打勾）、换一张、选择文件夹…（后面写着现在选的文件夹名）
-    //   每日壁纸…：打开一个窗口，分 Bing / Unsplash / 收藏 三页，每张一格缩略图，可以单独存进壁纸库、设为壁纸（见 gallery.swift）
-    //   壁纸库 ▸：上面是"收藏当前壁纸""在访达中显示"；
+    //   每日壁纸…：打开一个窗口，分 Bing / Unsplash / 壁纸库 三页，每张一格缩略图，可以单独存进壁纸库、设为壁纸（见 gallery.swift）
+    //   壁纸库 ▸：上面是"把当前壁纸存进壁纸库"（已经在里面 → 变成灰字"当前壁纸已在壁纸库里"）、"在访达中显示"；
     //            下面库里每张图一行（缩略图 + 文件名，固定着的那张打勾），点一行 → 换成它并固定
     //   最后几行灰字：正在取图 → "正在取图…"；没换成 → 原因；Bing → 今天这张图的说明
     func refreshWallMenu() {
@@ -452,14 +473,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !notes.isEmpty { wallMenu.addItem(.separator()); notes.forEach { wallMenu.addItem($0) } }
     }
 
-    // "壁纸库"子菜单：最上面两行是"收藏当前壁纸""在访达中显示"（图多时也一直看得到），
+    // "壁纸库"子菜单：最上面两行是"把当前壁纸存进壁纸库"（已经在里面 → 灰字"当前壁纸已在壁纸库里"）、"在访达中显示"（图多时也一直看得到），
     // 下面库里每张图一行（缩略图 + 文件名，按名字顺序，固定着的那张打勾）
     func libraryMenu() -> NSMenu {
         let m = NSMenu()
-        for (title, sel) in [("收藏当前壁纸", #selector(saveCurrentWall)), ("在访达中显示", #selector(revealLibrary))] {
+        for (title, sel) in [(wall.currentSaved ? "当前壁纸已在壁纸库里" : "把当前壁纸存进壁纸库", #selector(saveCurrentWall)), ("在访达中显示", #selector(revealLibrary))] {
             let it = NSMenuItem(title: title, action: sel, keyEquivalent: "")
             it.target = self
-            if sel == #selector(saveCurrentWall) && wall.current.isEmpty { it.action = nil }
+            if sel == #selector(saveCurrentWall) && (wall.currentSaved || wall.currentLibraryFile == nil) { it.action = nil }
             m.addItem(it)
         }
         m.addItem(.separator())
